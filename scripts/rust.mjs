@@ -33,8 +33,11 @@ export const engineOutput = path.join(root, 'public', 'wasm', 'garak-engine.wasm
 // the worklet's practical limit; the module is fetched once and compiled off the audio thread. The guitar rig
 // insert (rust/guitar-rig: eleven module types, the rack, its catalog and hand-over) then measured 460 -> 512 KiB
 // raw, 189 -> 207 KB gzip, hence 528 KiB / 212 KB.
-const ENGINE_BUDGET_BYTES = 528 * 1024
-const ENGINE_GZIP_BUDGET_BYTES = 212 * 1000
+// Raised from 528 KiB / 212 KB (ember-rb706): the third vintage instrument, its three engines,
+// phaser/chorus and the ember-render path measured 512 -> 559.5 KiB raw (572897 bytes) and
+// 207 -> 219.9 KB gzip (219933 bytes) on the wasm-engine profile. Headroom to 580 KiB / 226 KB.
+const ENGINE_BUDGET_BYTES = 580 * 1024
+const ENGINE_GZIP_BUDGET_BYTES = 226 * 1000
 
 function findCargo() {
   const exe = process.platform === 'win32' ? 'cargo.exe' : 'cargo'

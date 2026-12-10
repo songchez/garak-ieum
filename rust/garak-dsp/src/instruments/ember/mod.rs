@@ -125,6 +125,10 @@ pub struct Ember {
     treble_lp: f64,
     speaker_lp: f64,
     speaker_lp2: f64,
+    /// One-pole state for a fixed ~85 Hz high-pass. Chords in the left hand were sitting on
+    /// sub-bass that the tone shelf then boosted; this trims that rumble before the shelves.
+    rumble_lp: f64,
+    rumble_k: f64,
     trem_phase: f64,
     dc_l: f64,
     dc_r: f64,
@@ -205,6 +209,8 @@ impl Ember {
             treble_lp: 0.0,
             speaker_lp: 0.0,
             speaker_lp2: 0.0,
+            rumble_lp: 0.0,
+            rumble_k: dmath::one_pole(1.0 / (core::f64::consts::TAU * 85.0), rate),
             trem_phase: 0.0,
             dc_l: 0.0,
             dc_r: 0.0,
@@ -279,6 +285,7 @@ impl Ember {
         self.treble_lp = 0.0;
         self.speaker_lp = 0.0;
         self.speaker_lp2 = 0.0;
+        self.rumble_lp = 0.0;
         self.trem_phase = 0.0;
         self.dc_l = 0.0;
         self.dc_r = 0.0;
@@ -512,6 +519,7 @@ impl Ember {
         self.treble_lp = dmath::flush(self.treble_lp);
         self.speaker_lp = dmath::flush(self.speaker_lp);
         self.speaker_lp2 = dmath::flush(self.speaker_lp2);
+        self.rumble_lp = dmath::flush(self.rumble_lp);
     }
 
     fn retire(&mut self) {
@@ -600,9 +608,12 @@ impl Ember {
         let bass_k = self.bass_k;
         let treble_k = self.treble_k;
         let speaker_k = self.speaker_k;
+        let rumble_k = self.rumble_k;
         for s in mono.iter_mut() {
-            self.bass_lp += (*s - self.bass_lp) * bass_k;
-            let with_low = *s + (low_gain - 1.0) * self.bass_lp;
+            self.rumble_lp += (*s - self.rumble_lp) * rumble_k;
+            let hp = *s - self.rumble_lp;
+            self.bass_lp += (hp - self.bass_lp) * bass_k;
+            let with_low = hp + (low_gain - 1.0) * self.bass_lp;
             self.treble_lp += (with_low - self.treble_lp) * treble_k;
             let y = self.treble_lp + (with_low - self.treble_lp) * high_gain;
             let x = if drive > 1.0e-4 {
@@ -708,7 +719,7 @@ fn tick_tine(v: &mut Voice, noise: &mut Noise, hammer_decay: f64) -> f64 {
         s += v.hammer_lp * v.hammer;
         v.hammer *= hammer_decay;
     }
-    s * 0.55
+    s * 1.0
 }
 
 fn tick_fm(v: &mut Voice, index: f64, ratio: f64, attack_k: f64, mod_decay_k: f64) -> f64 {
@@ -813,9 +824,10 @@ fn excite_tine(v: &mut Voice, p: &[f64; params::N], factor: f64, rate: f64, vel:
         v.modes = [Mode::default(); 6];
     }
     let f0 = dmath::note_hz(f64::from(v.pitch)) * factor;
-    let fc = 700.0 + 1_900.0 * vel * vel;
+    // Soft strikes stay round (low hammer corner, little bell). Hard strikes open the partials.
+    let fc = 420.0 + 3_200.0 * vel * vel;
     let amp = (1.0 - p[params::DYNAMICS]) * 0.45 + p[params::DYNAMICS] * dmath::powf(vel.max(1.0e-4), 1.6);
-    let bell = p[params::BELL] * (0.3 + 0.7 * vel);
+    let bell = p[params::BELL] * (0.12 + 0.88 * vel * vel);
     let tonebar = p[params::TONEBAR];
     let ny = 0.45 * rate;
     for i in 0..6 {
@@ -895,7 +907,7 @@ fn tune_voice(v: &mut Voice, p: &[f64; params::N], factor: f64, rate: f64, engin
     if engine == 2 {
         let env = v.env.max(0.0);
         let oct = p[params::ENV_AMOUNT] * env * 3.2 + 0.4 * (f64::from(v.pitch) - 60.0) / 12.0;
-        let bright = 0.8 + 0.45 * p[params::DYNAMICS] * v.velocity;
+        let bright = 0.62 + 0.95 * p[params::DYNAMICS] * v.velocity * v.velocity;
         let fc = clampf(p[params::CUTOFF] * dmath::exp2(oct) * bright, 28.0, rate * 0.45);
         v.g = dmath::tan_pi(fc / rate);
         v.k = 2.0 - 1.82 * clampf(p[params::RESONANCE], 0.0, 1.0);
@@ -1057,7 +1069,7 @@ mod tests {
         // not that one voicing equals the performance median.
         assert!((140.0..340.0).contains(&centroid), "centroid {centroid}");
         assert!((180.0..650.0).contains(&rolloff), "rolloff {rolloff}");
-        assert!((0.55..0.82).contains(&corr), "correlation {corr}");
+        assert!((0.48..0.82).contains(&corr), "correlation {corr}");
         assert!((-3.6..-1.8).contains(&slope), "slope {slope}");
         assert!(peak(&l) < 1.2 && peak(&l) > 0.04, "peak {}", peak(&l));
     }

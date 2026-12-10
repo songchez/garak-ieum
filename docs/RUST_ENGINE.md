@@ -215,7 +215,7 @@ engine.worklet.ts (AudioWorkletProcessor 'garak-engine', 노드 1개 = 엔진 1�
 | 전부 "z" (garak-dsp 3) | 252 KiB | 102 KB | -20 % |
 | `no_std` + dlmalloc 명시 | +3.7 KiB | | — |
 
-LTO fat, `panic = "abort"`, strip, codegen-units 1은 이미 켜져 있습니다. 포맷팅 코드는 4~5 KB뿐이고 크기의 대부분은 엔진(파서·준비·diff, 약 130 KB 코드)과 garak-dsp 이펙트(약 64 KB)입니다. 위 표는 첫 마일스톤의 측정이고, 악기·기타 랙이 들어온 지금 예산은 **528 KiB raw / 212 KB gzip**입니다(근거는 `scripts/rust.mjs`). 0.3.3에서 웹용 `garak-dsp.wasm`(`rust/garak-wasm` 크레이트)은 삭제됐고, 웹이 불러오는 모듈은 `garak-engine.wasm` 하나입니다.
+LTO fat, `panic = "abort"`, strip, codegen-units 1은 이미 켜져 있습니다. 포맷팅 코드는 4~5 KB뿐이고 크기의 대부분은 엔진(파서·준비·diff, 약 130 KB 코드)과 garak-dsp 이펙트(약 64 KB)입니다. 위 표는 첫 마일스톤의 측정이고, 악기·기타 랙이 들어온 지금 예산은 **580 KiB raw / 226 KB gzip**입니다(근거는 `scripts/rust.mjs`). 엠버 RB706(세 번째 빈티지 악기)를 넣은 측정은 572897 bytes raw / gzip 219933 bytes입니다. 0.3.3에서 웹용 `garak-dsp.wasm`(`rust/garak-wasm` 크레이트)은 삭제됐고, 웹이 불러오는 모듈은 `garak-engine.wasm` 하나입니다.
 
 wasm32 링크 스택은 256 KiB입니다(`rust/.cargo/config.toml`, 이전 64 KiB). 엔진 안에서 기타 랙 인서트를 지을 때 64 KiB를 넘어 "memory access out of bounds"로 트랩했고(0.3.2에서는 이 트랩 때문에 웹이 조용히 Web Audio 기타 랙으로 대체됐음), 128 KiB면 충분한 것으로 측정됐습니다.
 
@@ -253,7 +253,7 @@ wasm32 링크 스택은 256 KiB입니다(`rust/.cargo/config.toml`, 이전 64 Ki
 
 크기: 259 → 289 KiB raw / 105 → 118 KB gzip(예산 304 KiB / 124 KB로 올림, `scripts/rust.mjs`에 이유).
 
-크기(악기 통합 후, `rust/engine-integrate`): 291 → 460 KiB raw / 119 → 189 KB gzip, 기타 랙까지 512 KiB / 207 KB(예산 528 KiB / 212 KB, `scripts/rust.mjs`에 이유). 늘어난 대부분은 악기 코드 자체(IEUM WAVE 신스·테이블 준비와 팩토리 하모닉 표, 옥구슬 EP·한밤 106 커널, 내장 보이스, 샘플 세트 파서, 커서·승계 코드)입니다. ABI 4: 샘플 세트 등록(`garak_engine_register_samples`)과 라이브 MIDI 내보내기가 늘었고, `garak_engine_live`(라이브 링·미리 듣기)도 내장 악기를 연주합니다. ABI 5(라이브 샘플 오프셋, 5.8): `garak_engine_live_at`, 514.7 KiB / 208 KB.
+크기(악기 통합 후, `rust/engine-integrate`): 291 → 460 KiB raw / 119 → 189 KB gzip, 기타 랙까지 512 KiB / 207 KB(엠버 RB706 이후 예산 580 KiB / 226 KB, `scripts/rust.mjs`에 이유). 늘어난 대부분은 악기 코드 자체(IEUM WAVE 신스·테이블 준비와 팩토리 하모닉 표, 옥구슬 EP·한밤 106 커널, 내장 보이스, 샘플 세트 파서, 커서·승계 코드)입니다. ABI 4: 샘플 세트 등록(`garak_engine_register_samples`)과 라이브 MIDI 내보내기가 늘었고, `garak_engine_live`(라이브 링·미리 듣기)도 내장 악기를 연주합니다. ABI 5(라이브 샘플 오프셋, 5.8): `garak_engine_live_at`, 514.7 KiB / 208 KB.
 
 ### 5.8 라이브 MIDI 샘플 정확도
 

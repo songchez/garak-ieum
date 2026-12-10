@@ -2,7 +2,7 @@
 //!
 //! Decay *shape* follows the Mark I Q curve published by Shear (2011): E♭2 3.88 s, E♭3 1.50,
 //! E♭4 1.56, E♭5 1.11, E♭6 0.45, log-interpolated. The absolute scale is the `decay` parameter
-//! (T60 at MIDI 60). Phase EP's held chords fall at about −2.5 dB/s, so the preset uses ~22 s,
+//! (T60 at MIDI 60). Phase EP's held chords fall at about −3 dB/s, so the preset uses 18 s,
 //! not the raw acoustic taus (those include no pedal and are much shorter).
 //!
 //! Cantilever ratios 6.267, 17.547, 34.386, 56.843 are the published clamp-free beam eigenvalues

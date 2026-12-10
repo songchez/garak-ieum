@@ -17,7 +17,9 @@ use std::io::{self, BufWriter, Read, Write};
 use std::path::Path;
 use std::process::ExitCode;
 
+use garak_dsp::fx::reverb;
 use garak_dsp::instruments::{Instrument, InstrumentEvent, InstrumentKind, event};
+use garak_dsp::{EffectKind, Fx};
 
 struct Note {
     pitch: u32,
@@ -63,16 +65,22 @@ const PRESETS: &[Preset] = &[
         name: "Ember Phase EP",
         params: &[
             ("engine", 0.0),
-            ("tone", -0.55),
+            ("tone", 0.35),
             ("attack", 0.028),
-            ("decay", 22.0),
+            ("decay", 18.0),
             ("sustain", 1.0),
+            ("bark", 0.36),
+            ("bell", 0.14),
+            ("voicing", 0.45),
+            ("hammer", 0.22),
+            ("tonebar", 0.28),
+            ("drive", 0.12),
             ("phMix", 0.55),
             ("phRate", 1.25),
             ("phDepth", 0.72),
             ("phManual", 1200.0),
-            ("phFeedback", 0.66),
-            ("phSpread", 158.0),
+            ("phFeedback", 0.6),
+            ("phSpread", 172.0),
             ("tremDepth", 0.0),
             ("chorus", 0.0),
         ],
@@ -90,17 +98,17 @@ const PRESETS: &[Preset] = &[
         name: "Coastline EP",
         params: &[
             ("engine", 1.0),
-            ("tone", -0.25),
+            ("tone", 0.35),
             ("attack", 0.026),
-            ("decay", 5.5),
-            ("sustain", 0.0),
-            ("release", 0.45),
-            ("fmRatio", 2.0),
-            ("fmIndex", 1.6),
+            ("decay", 4.2),
+            ("sustain", 0.05),
+            ("release", 0.4),
+            ("fmRatio", 3.5),
+            ("fmIndex", 3.2),
             ("phMix", 0.0),
             ("chorus", 0.0),
             ("tremDepth", 0.0),
-            ("drive", 0.05),
+            ("drive", 0.14),
         ],
         phrase: &[(52, 0.8, 0.0, 2.4), (55, 0.72, 0.0, 2.4), (59, 0.7, 0.0, 2.4), (64, 0.66, 0.0, 2.4)],
     },
@@ -110,19 +118,24 @@ const PRESETS: &[Preset] = &[
         params: &[
             ("engine", 2.0),
             ("tone", 0.08),
-            ("attack", 0.026),
-            ("decay", 1.4),
-            ("sustain", 0.42),
-            ("release", 0.45),
-            ("shape", 0.28),
-            ("cutoff", 1680.0),
-            ("resonance", 0.16),
-            ("envAmount", 0.55),
-            ("detune", 0.35),
-            ("chorus", 1.0),
-            ("chorusMix", 0.55),
-            ("phMix", 0.0),
-            ("drive", 0.08),
+            ("attack", 0.02),
+            ("decay", 1.2),
+            ("sustain", 0.4),
+            ("release", 0.35),
+            ("shape", 0.2),
+            ("cutoff", 1600.0),
+            ("resonance", 0.12),
+            ("envAmount", 0.35),
+            ("detune", 0.9),
+            ("chorus", 3.0),
+            ("chorusMix", 1.0),
+            ("phMix", 0.28),
+            ("phRate", 0.45),
+            ("phDepth", 0.4),
+            ("phManual", 1400.0),
+            ("phFeedback", 0.22),
+            ("phSpread", 130.0),
+            ("drive", 0.16),
         ],
         phrase: &[(60, 0.82, 0.0, 2.2), (64, 0.74, 0.0, 2.2), (67, 0.7, 0.0, 2.2)],
     },
@@ -131,17 +144,18 @@ const PRESETS: &[Preset] = &[
         name: "Glass Bells",
         params: &[
             ("engine", 1.0),
-            ("tone", 0.35),
+            ("tone", 0.52),
             ("attack", 0.037),
-            ("decay", 6.0),
+            ("decay", 4.5),
             ("sustain", 0.0),
-            ("release", 1.4),
-            ("fmRatio", 3.5),
-            ("fmIndex", 3.4),
+            ("release", 1.6),
+            ("fmRatio", 4.8),
+            ("fmIndex", 5.0),
             ("phMix", 0.0),
-            ("chorus", 0.0),
+            ("chorus", 1.0),
+            ("chorusMix", 0.18),
             ("tremDepth", 0.0),
-            ("drive", 0.0),
+            ("drive", 0.06),
         ],
         phrase: &[(72, 0.7, 0.0, 2.6), (76, 0.62, 0.35, 2.2), (79, 0.55, 0.7, 2.0)],
     },
@@ -150,20 +164,20 @@ const PRESETS: &[Preset] = &[
         name: "Silk Strings",
         params: &[
             ("engine", 2.0),
-            ("tone", 0.18),
-            ("attack", 0.055),
-            ("decay", 2.5),
-            ("sustain", 0.92),
-            ("release", 1.4),
-            ("shape", 0.08),
-            ("cutoff", 2800.0),
-            ("resonance", 0.06),
-            ("envAmount", 0.12),
-            ("detune", 0.7),
+            ("tone", 0.32),
+            ("attack", 0.08),
+            ("decay", 2.2),
+            ("sustain", 0.9),
+            ("release", 1.5),
+            ("shape", 0.05),
+            ("cutoff", 4000.0),
+            ("resonance", 0.05),
+            ("envAmount", 0.1),
+            ("detune", 1.0),
             ("chorus", 3.0),
-            ("chorusMix", 0.62),
+            ("chorusMix", 0.95),
             ("phMix", 0.0),
-            ("drive", 0.04),
+            ("drive", 0.06),
         ],
         phrase: &[(55, 0.7, 0.0, 3.4), (60, 0.66, 0.0, 3.4), (64, 0.64, 0.0, 3.4), (67, 0.6, 0.0, 3.4)],
     },
@@ -172,25 +186,25 @@ const PRESETS: &[Preset] = &[
         name: "Swirl Strings",
         params: &[
             ("engine", 2.0),
-            ("tone", 0.55),
-            ("attack", 0.115),
-            ("decay", 2.0),
-            ("sustain", 0.9),
-            ("release", 1.5),
-            ("shape", 0.05),
-            ("cutoff", 6400.0),
-            ("resonance", 0.05),
-            ("envAmount", 0.08),
-            ("detune", 0.6),
-            ("chorus", 2.0),
-            ("chorusMix", 0.4),
-            ("phMix", 0.5),
+            ("tone", 0.8),
+            ("attack", 0.11),
+            ("decay", 1.8),
+            ("sustain", 0.88),
+            ("release", 1.6),
+            ("shape", 0.02),
+            ("cutoff", 7500.0),
+            ("resonance", 0.04),
+            ("envAmount", 0.06),
+            ("detune", 0.9),
+            ("chorus", 3.0),
+            ("chorusMix", 0.9),
+            ("phMix", 0.62),
             ("phRate", 0.6),
-            ("phDepth", 0.62),
-            ("phManual", 1600.0),
-            ("phFeedback", 0.42),
-            ("phSpread", 90.0),
-            ("drive", 0.04),
+            ("phDepth", 0.7),
+            ("phManual", 1800.0),
+            ("phFeedback", 0.4),
+            ("phSpread", 175.0),
+            ("drive", 0.05),
         ],
         phrase: &[(57, 0.68, 0.0, 3.4), (60, 0.66, 0.0, 3.4), (64, 0.64, 0.0, 3.4), (67, 0.6, 0.0, 3.4)],
     },
@@ -199,25 +213,25 @@ const PRESETS: &[Preset] = &[
         name: "Dusk Pad",
         params: &[
             ("engine", 2.0),
-            ("tone", -0.1),
-            ("attack", 0.15),
-            ("decay", 2.4),
-            ("sustain", 0.88),
-            ("release", 2.2),
-            ("shape", 0.22),
-            ("cutoff", 1200.0),
-            ("resonance", 0.22),
-            ("envAmount", 0.28),
-            ("detune", 0.75),
-            ("chorus", 2.0),
-            ("chorusMix", 0.58),
-            ("phMix", 0.22),
+            ("tone", 0.2),
+            ("attack", 0.12),
+            ("decay", 2.2),
+            ("sustain", 0.86),
+            ("release", 2.4),
+            ("shape", 0.18),
+            ("cutoff", 2200.0),
+            ("resonance", 0.18),
+            ("envAmount", 0.22),
+            ("detune", 1.0),
+            ("chorus", 3.0),
+            ("chorusMix", 0.95),
+            ("phMix", 0.35),
             ("phRate", 0.28),
-            ("phDepth", 0.45),
-            ("phManual", 900.0),
-            ("phSpread", 50.0),
+            ("phDepth", 0.5),
+            ("phManual", 1000.0),
+            ("phSpread", 80.0),
             ("tremRate", 0.28),
-            ("tremDepth", 0.1),
+            ("tremDepth", 0.12),
         ],
         phrase: &[(48, 0.7, 0.0, 3.6), (55, 0.64, 0.0, 3.6), (60, 0.62, 0.0, 3.6), (64, 0.58, 0.0, 3.6)],
     },
@@ -227,21 +241,21 @@ const PRESETS: &[Preset] = &[
         params: &[
             ("engine", 2.0),
             ("tone", 0.42),
-            ("attack", 0.033),
-            ("decay", 0.7),
-            ("sustain", 0.6),
-            ("release", 0.4),
-            ("shape", 0.48),
-            ("cutoff", 3600.0),
-            ("resonance", 0.14),
-            ("envAmount", 0.32),
-            ("detune", 0.22),
+            ("attack", 0.03),
+            ("decay", 0.55),
+            ("sustain", 0.55),
+            ("release", 0.35),
+            ("shape", 0.32),
+            ("cutoff", 4000.0),
+            ("resonance", 0.12),
+            ("envAmount", 0.28),
+            ("detune", 0.4),
             ("chorus", 1.0),
-            ("chorusMix", 0.28),
+            ("chorusMix", 0.65),
             ("phMix", 0.0),
             ("tremRate", 4.6),
-            ("tremDepth", 0.4),
-            ("drive", 0.12),
+            ("tremDepth", 0.55),
+            ("drive", 0.16),
         ],
         phrase: &[(60, 0.8, 0.0, 1.2), (64, 0.74, 0.5, 1.2), (67, 0.7, 1.0, 1.4)],
     },
@@ -250,21 +264,22 @@ const PRESETS: &[Preset] = &[
         name: "Hearth Reed",
         params: &[
             ("engine", 2.0),
-            ("tone", -0.05),
-            ("attack", 0.034),
-            ("decay", 0.8),
-            ("sustain", 0.94),
-            ("release", 0.6),
-            ("shape", 0.9),
-            ("cutoff", 1400.0),
-            ("resonance", 0.4),
-            ("envAmount", 0.1),
-            ("detune", 0.06),
-            ("chorus", 0.0),
+            ("tone", 0.18),
+            ("attack", 0.03),
+            ("decay", 0.6),
+            ("sustain", 0.92),
+            ("release", 0.55),
+            ("shape", 0.82),
+            ("cutoff", 2200.0),
+            ("resonance", 0.3),
+            ("envAmount", 0.08),
+            ("detune", 0.12),
+            ("chorus", 1.0),
+            ("chorusMix", 0.4),
             ("phMix", 0.0),
             ("tremRate", 0.73),
-            ("tremDepth", 0.1),
-            ("drive", 0.1),
+            ("tremDepth", 0.18),
+            ("drive", 0.14),
         ],
         phrase: &[(53, 0.75, 0.0, 3.0), (60, 0.7, 0.0, 3.0), (65, 0.66, 0.0, 3.0)],
     },
@@ -273,20 +288,21 @@ const PRESETS: &[Preset] = &[
         name: "Pulse Seq",
         params: &[
             ("engine", 2.0),
-            ("tone", 0.12),
-            ("attack", 0.018),
-            ("decay", 0.28),
-            ("sustain", 0.15),
-            ("release", 0.12),
-            ("shape", 0.4),
-            ("cutoff", 1900.0),
-            ("resonance", 0.3),
-            ("envAmount", 0.62),
-            ("detune", 0.04),
-            ("chorus", 0.0),
+            ("tone", 0.22),
+            ("attack", 0.012),
+            ("decay", 0.4),
+            ("sustain", 0.22),
+            ("release", 0.14),
+            ("shape", 0.35),
+            ("cutoff", 2100.0),
+            ("resonance", 0.24),
+            ("envAmount", 0.5),
+            ("detune", 0.1),
+            ("chorus", 1.0),
+            ("chorusMix", 0.28),
             ("phMix", 0.0),
-            ("drive", 0.16),
-            ("dynamics", 0.75),
+            ("drive", 0.18),
+            ("dynamics", 0.8),
         ],
         phrase: &[
             (60, 0.85, 0.0, 0.22),
@@ -318,7 +334,7 @@ fn run(args: Vec<String>) -> Result<(), String> {
             println!("  {:<14} {}", preset.id, preset.name);
         }
         println!(
-            "ember-render --preset <id> --out <file.wav> [--sr 44100] [--block 128] [--seconds 4] [--notes pitch:vel:start:dur,...] [--midi file.mid] [--set id=value] [--raw]"
+            "ember-render --preset <id> --out <file.wav> [--sr 44100] [--block 128] [--seconds 4] [--notes ...] [--midi file.mid] [--set id=value] [--wet] [--raw]"
         );
         return Ok(());
     }
@@ -360,6 +376,14 @@ fn run(args: Vec<String>) -> Result<(), String> {
         set_named(&mut inst, id, value)?;
     }
     let (mut left, mut right) = render(&mut inst, sr, seconds, block, &score);
+    let wet = args.iter().any(|a| a == "--wet");
+    if wet {
+        // Three seconds of silence so the insert reverb (and any delay) can ring after the excerpt.
+        let tail = (3.0 * sr) as usize;
+        left.resize(left.len() + tail, 0.0);
+        right.resize(right.len() + tail, 0.0);
+        apply_space(&mut left, &mut right, sr, &space_for(preset.id))?;
+    }
     let raw_peak = peak_of(&left, &right);
     let gain = if args.iter().any(|a| a == "--raw") { 1.0 } else { normalize(&mut left, &mut right, 0.89) };
     write_wav(Path::new(&out), sr as u32, &left, &right).map_err(|err| err.to_string())?;
@@ -490,6 +514,85 @@ fn render(
         at += n;
     }
     (left, right)
+}
+
+/// Insert chain matching the DAW: optional delay, then the built-in convolution reverb.
+/// Reverb catalog: amount, size, tone Hz, type (0 hall, 1 room, 2 plate, 3 spring), predelay ms, lowcut Hz, dry.
+/// The kernel adds `amount * 0.5` of the wet convolution onto `dry` times the input.
+struct Space {
+    reverb: [f64; 7],
+    delay: Option<[f64; 10]>,
+}
+
+fn apply_space(left: &mut [f32], right: &mut [f32], sr: f64, space: &Space) -> Result<(), String> {
+    if let Some(delay) = space.delay.as_ref() {
+        run_delay(delay, left, right, sr)?;
+    }
+    let kind = space.reverb[3].round().clamp(0.0, 3.0) as usize;
+    let ir_len = reverb::ir_len(sr, kind);
+    let mut ir_l = vec![0.0f32; ir_len];
+    let mut ir_r = vec![0.0f32; ir_len];
+    let mut scratch = vec![0.0f32; reverb::ir_scratch_len(sr, kind)];
+    if !reverb::generate_ir(sr, kind, space.reverb[1], &mut ir_l, &mut ir_r, &mut scratch) {
+        return Err("reverb impulse did not fit".into());
+    }
+    let mut kernels = vec![0.0f32; reverb::kernel_len(ir_len)];
+    if !reverb::prepare_kernels(&ir_l, &ir_r, ir_len, &mut kernels) {
+        return Err("reverb kernels did not fit".into());
+    }
+    let mut storage = vec![0.0f32; Fx::storage_len(EffectKind::Reverb, sr, ir_len)];
+    let mut fx = Fx::new(EffectKind::Reverb, sr, 72.0, &space.reverb, &mut storage, &kernels, ir_len)
+        .map_err(|_| "reverb init failed".to_string())?;
+    fx.process_planar(left, right);
+    Ok(())
+}
+
+fn run_delay(values: &[f64; 10], left: &mut [f32], right: &mut [f32], sr: f64) -> Result<(), String> {
+    let ir_len = 0usize;
+    let mut storage = vec![0.0f32; Fx::storage_len(EffectKind::Delay, sr, ir_len)];
+    let mut fx = Fx::new(EffectKind::Delay, sr, 72.0, values, &mut storage, &[], ir_len)
+        .map_err(|_| "delay init failed".to_string())?;
+    fx.process_planar(left, right);
+    Ok(())
+}
+
+/// Per-preset insert, the same knobs a DAW device chain would use. Vintage factory presets only
+/// store instrument parameters, so the suggested space lives here (and in the report) rather than
+/// on the instrument preset itself.
+fn space_for(id: &str) -> Space {
+    // `dry` sits under 1 so the normalised file actually carries the hall. The convolution IR is
+    // scaled to a small RMS, so amount 1 with dry 1 is only a hint of space.
+    let rev = |amount, size, tone, kind, pre, low, dry| Space {
+        reverb: [amount, size, tone, kind, pre, low, dry],
+        delay: None,
+    };
+    // Delay catalog: amount, time, feedback, tone, lowcut, age, sync, ms, mode, dry.
+    let slap = |ms: f64, amount: f64, feedback: f64| {
+        Some([amount, 0.5, feedback, 4200.0, 180.0, 0.15, 0.0, ms, 0.0, 1.0])
+    };
+    match id {
+        // Long plate (~3.2 s at size 1). A short plate's early energy is too thin to hear on a solo piano.
+        "phase-ep" => rev(1.0, 1.0, 6400.0, 2.0, 26.0, 170.0, 0.5),
+        // Smaller plate so the FM EP stays nearly mono.
+        "coastline" => rev(0.7, 0.7, 9000.0, 2.0, 16.0, 190.0, 0.78),
+        "velvet-keys" => rev(1.0, 0.85, 6200.0, 2.0, 16.0, 180.0, 0.55),
+        "glass-bells" => rev(1.0, 0.9, 14000.0, 2.0, 8.0, 260.0, 0.58),
+        "silk-strings" => rev(1.0, 0.62, 6000.0, 0.0, 32.0, 150.0, 0.55),
+        "swirl-strings" => rev(1.0, 0.78, 8600.0, 0.0, 22.0, 180.0, 0.52),
+        "dusk-pad" => rev(1.0, 0.94, 4200.0, 0.0, 40.0, 120.0, 0.48),
+        "haze-pop" => {
+            let mut s = rev(0.85, 0.55, 10000.0, 2.0, 12.0, 210.0, 0.62);
+            s.delay = slap(280.0, 0.22, 0.28);
+            s
+        }
+        "hearth-reed" => rev(0.75, 0.4, 4200.0, 0.0, 12.0, 160.0, 0.7),
+        "pulse-seq" => {
+            let mut s = rev(0.7, 0.45, 9000.0, 2.0, 6.0, 250.0, 0.7);
+            s.delay = slap(160.0, 0.22, 0.22);
+            s
+        }
+        _ => rev(1.0, 0.6, 6000.0, 2.0, 20.0, 160.0, 0.6),
+    }
 }
 
 fn peak_of(left: &[f32], right: &[f32]) -> f32 {
