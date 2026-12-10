@@ -91,7 +91,7 @@ sh scripts/setup-rust.sh
 |---|---|
 | `pnpm rust:test` | `cargo test --workspace` (커널 단위 테스트, FFI 헤더 누락 검사) |
 | `pnpm rust:check` | `cargo fmt --check` + clippy(호스트, wasm32) `-D warnings` |
-| `pnpm rust:wasm` | `garak-engine-wasm`을 빌드해 `public/wasm/garak-engine.wasm`에 복사, 크기 예산(528 KiB, gzip 212 KB) 확인. `pnpm build`도 먼저 실행 |
+| `pnpm rust:wasm` | `garak-engine-wasm`을 빌드해 `public/wasm/garak-engine.wasm`에 복사, 크기 예산(580 KiB, gzip 226 KB) 확인. `pnpm build`도 먼저 실행 |
 | `pnpm rust:build` | 네이티브 `garak-ffi` 정적 라이브러리(release) |
 | `pnpm exec vitest run src/audio/rust` | 엔진 WASM 테스트(WASM ↔ 네이티브 Rust, 웹 경로 A/B, 내장 이펙트·카탈로그 전부 `effects.test.ts`) |
 | CMake 후 `ctest -R native-rust-parity` | Rust 커널 ↔ 골든 레퍼런스(표 출력). 인자로 이펙트 하나만: `garak-rust-parity-test delay` |
@@ -115,7 +115,7 @@ ctest --test-dir build/native-rust -C Release -R native-rust-parity --output-on-
 ## 빌드와 Rust 없는 개발
 
 - WASM 결과물은 **커밋하지 않습니다**(`/public/wasm/`는 gitignore). 대신 **`pnpm build`가 Vite 전에 `node scripts/rust.mjs web-build`로 `public/wasm/garak-engine.wasm` 하나를 만듭니다**(웹 배포·데스크톱 번들 모두 `pnpm build`를 거치므로 항상 포함). 웹 앱은 이 모듈로만 소리를 내므로 끄는 옵션은 없습니다(0.3.3에서 `GARAK_RUST_DSP=0`·`VITE_GARAK_RUST_DSP` 삭제). 규칙:
-  - Rust가 있으면 빌드하고, 실패하거나 크기 예산(528 KiB raw / 212 KB gzip)을 넘으면 빌드가 실패합니다.
+  - Rust가 있으면 빌드하고, 실패하거나 크기 예산(580 KiB raw / 226 KB gzip)을 넘으면 빌드가 실패합니다.
   - CI(`CI` 환경 변수)인데 Rust가 없으면(macOS·Linux) `scripts/setup-rust.sh --skip-verify`로 고정 툴체인을 설치한 뒤 빌드합니다. GitHub 워크플로(`checks.yml`, `desktop.yml`, `macos.yml`, `rust.yml`)는 먼저 설치하므로 이 경로는 툴체인을 직접 깔지 않는 Cloudflare Workers Builds([DEPLOYMENT](DEPLOYMENT.md))를 위한 것입니다. 설치도 실패하거나 그래도 Rust가 없으면 빌드 실패입니다(모듈 없는 배포는 소리를 낼 수 없음).
   - 기여자 컴퓨터에 Rust가 없으면 경고를 출력하고 모듈 없이 계속합니다. 그 빌드는 엔진 로드 오류를 보여 주며 배포하면 안 됩니다.
 - **웹 작업에도 Rust가 필요합니다.** `pnpm rust:wasm`으로 한 번 만든 뒤 `pnpm dev`를 씁니다. 모듈이 없거나 깨졌으면 콘솔에 안내(`garak-engine.wasm이 없거나 불러오지 못했습니다. 개발 중이면 pnpm rust:wasm으로 만드세요`)를 남기고, 오디오 설정이 "가락이음 오디오 엔진(garak-engine.wasm)을 불러오지 못해 소리를 낼 수 없습니다. …" 오류로 실패합니다. 만든 뒤 새로고침하면 됩니다.
@@ -359,7 +359,7 @@ WASM 쪽 개선(1단계)은 위의 구조 변경(블록 루프, settled, 캐시)
 
 ### 크기
 
-> 기록: `garak-dsp.wasm`은 0.3.3에서 삭제됐습니다. 지금 웹 모듈은 `garak-engine.wasm` 하나(예산 528 KiB / 212 KB gzip)입니다.
+> 기록: `garak-dsp.wasm`은 0.3.3에서 삭제됐습니다. 지금 웹 모듈은 `garak-engine.wasm` 하나(예산 580 KiB / 226 KB gzip)입니다.
 
 | 산출물 | 크기 | 예산 |
 |---|---|---|
@@ -464,7 +464,9 @@ CI 러너(같은 벤치 3초, 두 번 실행): Windows MSVC 기본 랙 1.44(auto
 
 ## 빈티지 악기: Rust가 유일한 구현
 
-옥구슬 EP(`okgu-ep`)와 한밤 106(`hanbam-106`)은 C++·TS 원본 없이 **처음부터 Rust 한 벌로** 쓴 내장 악기입니다(라이브러리 악기 › 빈티지). 샘플 없이 합성하고, 타사 소스는 쓰지 않았습니다(공개된 DSP 기법만 참고: 모달 합성, 비대칭 픽업 포화, PolyBLEP, ZDF 래더, 2탭 BBD식 코러스). 그래서 `THIRD_PARTY_NOTICES`에 더할 것이 없습니다.
+옥구슬 EP(`okgu-ep`), 한밤 106(`hanbam-106`), 엠버 RB706(`ember-rb706`)은 C++·TS 원본 없이 **처음부터 Rust 한 벌로** 쓴 내장 악기입니다(라이브러리 악기 › 빈티지). 샘플 없이 합성하고, 타사 소스는 쓰지 않았습니다(공개된 DSP 기법만 참고: 모달 합성, 패러데이 픽업의 다항식 근사, 2연산 FM, PolyBLEP, 상태변수 필터, 4단 1차 올패스 페이저, 2탭 BBD식 코러스). 그래서 `THIRD_PARTY_NOTICES`에 더할 것이 없습니다.
+
+엠버 RB706은 파라미터 32개 한도에 맞추려고 종류를 나누지 않고 `engine` 하나로 세 보이스를 고릅니다. 0은 모달 타인(기본 프리셋 Ember Phase EP: 울림 T60 약 22초, 페이저 1.25 Hz, 좌우 약 158°), 1은 2연산 FM, 2는 톱니/펄스 감산입니다. 페이저·트레몰로·코러스는 공통입니다.
 
 | | 옥구슬 EP | 한밤 106 |
 |---|---|---|
@@ -481,6 +483,7 @@ rust/garak-dsp/src/instruments/
   dmath.rs    결정적 수학: sin/cos/exp2/log2/tanh/tan을 + - * / 다항식과 비트 조작으로만
   ep.rs       옥구슬 EP
   poly.rs     한밤 106
+  ember/      엠버 RB706 (타인 · FM · 감산, 공통 페이저/코러스)
   parity.golden  패리티 장면 체크섬(Rust 테스트·C++ 테스트·WASM 테스트가 모두 읽음)
 rust/garak-ffi/src/instruments.rs   garak_rs_instrument_* (호출자 소유 상태, 소멸자 없음)
 src/devices/vintage/                카탈로그(params.ts), 프리셋, 사용자 프리셋, 사용 가능 여부(availability.ts), 편집기 UI

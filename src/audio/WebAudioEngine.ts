@@ -1,4 +1,4 @@
-import { instrumentDef } from '../core/instruments'
+import { instrumentDef, playbackSampleSet } from '../core/instruments'
 import { DEFAULT_AUDIO_SETTINGS, DEFAULT_SAMPLE_RATE, normalizeAudioSettings, projectSampleRate, type AudioSettings, type AudioState, type RenderSizeHint, type SampleRate } from '../core/audioSettings'
 import { isTrackEnabled, trackNote } from '../core/playback'
 import type { AudioAsset, AudioEngine, ControllerKey, InputChoice, InstrumentId, Project, RenderOptions, RenderedAudio, SampleAttribution, SampleStatus, Track, TransportSnapshot, VintageBridge } from '../core/types'
@@ -218,8 +218,9 @@ class PreviewEngine {
     const key = `${instrument}:${bridge.context.sampleRate}`
     if (key !== this.key) {
       const referenced = new Set<string>()
-      if (def.set && loaded) await this.uploads.putSet(bridge, def.set, loaded, referenced)
-      this.uploads.prune(bridge, referenced, def.set ? [def.set] : [])
+      const setId = playbackSampleSet(def)
+      if (setId && loaded) await this.uploads.putSet(bridge, setId, loaded, referenced)
+      this.uploads.prune(bridge, referenced, setId ? [setId] : [])
       const project: Project = { ...createEmptyProject(), sampleRate: bridge.context.sampleRate as Project['sampleRate'], tracks: [{ ...createTrack('instrument', instrument), id: 'preview' }] }
       const timeline = compileNativeTimeline(project, new Map())
       const encoded = encodeTracks(timeline.tracks)
@@ -652,7 +653,8 @@ export class WebAudioEngine implements AudioEngine {
   private sampleSets(project: Project): string[] {
     return [...new Set(project.tracks.flatMap(track => {
       const def = instrumentDef(track.instrument)
-      return track.kind === 'instrument' && def.set ? [def.set] : []
+      const setId = playbackSampleSet(def)
+      return track.kind === 'instrument' && setId ? [setId] : []
     }))]
   }
 
@@ -1165,7 +1167,8 @@ export class WebAudioEngine implements AudioEngine {
     if ((def.kind === 'vintage' || def.kind === 'native') && moduleState !== 'ready' && typeof WebAssembly !== 'undefined') await loadEngineModule()
     if (!canPlayInstrument(this, instrument)) throw new Error(instrumentUnavailableReason(this, instrument))
     await this.resume()
-    if (def.set) await this.preloadSamples(def.set)
+    const previewSet = playbackSampleSet(def)
+    if (previewSet) await this.preloadSamples(previewSet)
     if (lifecycle !== this.lifecycle || !this.context || this.outputFault) return
     const track = trackId === undefined ? undefined : this.project?.tracks.find(item => item.id === trackId)
     // Do not audition a stale instrument through a track that changed (or was removed)
@@ -1183,7 +1186,7 @@ export class WebAudioEngine implements AudioEngine {
     }
     const preview = await this.previewEngine()
     if (!preview || lifecycle !== this.lifecycle) return
-    await preview.play(instrument, def.set ? this.samples.get(def.set) : undefined, live.pitch, live.velocity, seconds)
+    await preview.play(instrument, previewSet ? this.samples.get(previewSet) : undefined, live.pitch, live.velocity, seconds)
   }
 
   private async previewEngine(): Promise<PreviewEngine | null> {
@@ -1230,7 +1233,8 @@ export class WebAudioEngine implements AudioEngine {
     if (!context || this.outputFault || !track || track.kind !== 'instrument' || !isTrackEnabled(track)) return null
     if (context.state !== 'running') { void context.resume().catch(() => undefined); return null }
     const def = instrumentDef(track.instrument)
-    if (def.set && this.samples.status(def.set) !== 'ready') { void this.preloadSamples(def.set).catch(() => undefined); return null }
+    const liveSet = playbackSampleSet(def)
+    if (liveSet && this.samples.status(liveSet) !== 'ready') { void this.preloadSamples(liveSet).catch(() => undefined); return null }
     return this.engineVoice(trackId, pitch, velocity, undefined, timeMs)
   }
 

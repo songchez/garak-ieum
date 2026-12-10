@@ -93,6 +93,8 @@ scripts/samples/
 | `salamander` | Grand Piano · 그랜드 피아노 | Accurate-Salamander Grand Piano V6.2e(Salamander Grand Piano V3 리마스터, Yamaha C5) 48 kHz/24-bit FLAC | CC BY 3.0 |
 | `bitklavier` | Concert Grand · 콘서트 그랜드 | The bitKlavier Grand(Steinway D), Stage Lid ORTF 마이크 44.1 kHz/16-bit WAV | CC BY 4.0 |
 
+`rhodes-mk2`는 피아노가 아니라 엠버 RB706 엔진 3이 쓰는 로즈 단음 세트다. tim.kahn의 Fender Rhodes Mark II(Freesound 팩 3957, CC BY 4.0)를 `scripts/samples/rhodes_mk2.py`로 고르고 인코딩한다. 웹 합계는 1 MB 안쪽이다.
+
 두 세트는 `scripts/samples/piano.py` 한 파이프라인으로 만듭니다. `salamander` ID는 기존 프로젝트 호환을 위해 그대로 두고 음원만 바꿨습니다(0.1.6까지는 @tonejs/piano의 MP3를 다시 인코딩한 30음 × 3레이어, 9초 고정, Opus 64k).
 
 - 원본: archive.org의 공식 아카이브를 받아 공개된 MD5로 확인한 뒤, 압축을 풀지 않고 필요한 파일만 읽어 ffmpeg로 디코딩합니다. `python -I scripts/samples/salamander.py --archive <zip>`처럼 직접 받은 파일을 넘기거나, 생략하면 `.samples-cache/`에 받습니다.

@@ -713,6 +713,32 @@ mod tests {
     }
 
     #[test]
+    fn long_ir_tail_survives_the_partitioned_convolver() {
+        let ir_len: usize = 12_000;
+        let ir: std::vec::Vec<f32> =
+            (0..ir_len).map(|i| math::sinf(i as f32 * 0.017) * (1.0 - i as f32 / ir_len as f32)).collect();
+        let mut kernels = vec![0.0f32; kernel_len(ir_len)];
+        assert!(prepare_kernels(&ir, &ir, ir_len, &mut kernels));
+        let mut state = vec![0.0f32; 2 * channel_state_floats(ir_len)];
+        let mut carver = Carver::new(&mut state);
+        let mut conv = Convolver::new(ir_len, &kernels[..channel_kernel_floats(ir_len)], &mut carver);
+        assert!(carver.ok());
+        let mut worst = 0.0f32;
+        let mut late = 0.0f32;
+        let mut expected_iter = ir.iter().copied().chain(core::iter::repeat(0.0));
+        for t in 0..20_000 {
+            let x = if t == 0 { 1.0 } else { 0.0 };
+            let y = conv.sample(x);
+            let expected = expected_iter.next().unwrap_or(0.0);
+            worst = worst.max((y - expected).abs());
+            if t > 8_000 {
+                late += (y - expected).abs();
+            }
+        }
+        assert!(worst < 1.0e-3, "worst {worst} late {late}");
+    }
+
+    #[test]
     fn generated_ir_is_normalised() {
         let sr = 8000.0;
         let len = ir_len(sr, 1);

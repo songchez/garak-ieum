@@ -182,7 +182,14 @@ pub(crate) struct Builtin {
 #[allow(clippy::large_enum_variant)]
 enum PluginEngine {
     /// 옥구슬 EP / 한밤 106 (the former C++ instrument adapter (0.3.2) `RustInstrumentProcessor`).
-    Vintage { instrument: Box<Instrument>, converted: Vec<InstrumentEvent>, left: Vec<f32>, right: Vec<f32> },
+    Vintage {
+        instrument: Box<Instrument>,
+        converted: Vec<InstrumentEvent>,
+        left: Vec<f32>,
+        right: Vec<f32>,
+        ep_zones: Vec<garak_dsp::instruments::ember::EpZone>,
+        ep_pcm: Vec<f32>,
+    },
     /// IEUM WAVE (wave::Processor, the former the former C++ IEUM WAVE host (0.3.2)). None until a rebuilt track takes
     /// its predecessor's processor (the same patch is not rebuilt).
     Wave { processor: Option<Box<Processor>>, host: Vec<HostEvent> },
@@ -401,6 +408,60 @@ pub fn vintage_kind(t: &TrackPlan) -> Option<InstrumentKind> {
     }
 }
 
+/// Mono-pack a registered Rhodes set for Ember engine 3. A missing set leaves the tine fallback.
+fn ember_bank(
+    kind: InstrumentKind,
+    set_id: &str,
+    sets: &BTreeMap<String, Arc<SampleSet>>,
+    assets: &BTreeMap<String, Arc<PcmAsset>>,
+) -> (Vec<garak_dsp::instruments::ember::EpZone>, Vec<f32>) {
+    use garak_dsp::instruments::ember::EpZone;
+    if kind != InstrumentKind::Ember || set_id.is_empty() {
+        return (Vec::new(), Vec::new());
+    }
+    let Some(set) = sets.get(set_id) else { return (Vec::new(), Vec::new()) };
+    let Ok(resolved) = resolve_set(set, assets) else { return (Vec::new(), Vec::new()) };
+    let mut pcm = Vec::new();
+    let mut zones = Vec::new();
+    let gain_db = resolved.gain_db();
+    for (index, z) in resolved.zones().iter().enumerate() {
+        let Some(asset) = resolved.pcm(false, index) else { continue };
+        let ch = asset.channels.max(1) as usize;
+        let frames = asset.frames() as usize;
+        if frames < 2 || ch == 0 {
+            continue;
+        }
+        let offset = pcm.len() as u32;
+        for i in 0..frames {
+            let mut s = 0.0f32;
+            for c in 0..ch {
+                s += asset.samples.get(i * ch + c).copied().unwrap_or(0.0);
+            }
+            pcm.push(s / ch as f32);
+        }
+        let rate = asset.sample_rate.max(1);
+        let (loop_a, loop_b) = match z.looped {
+            Some([a, b]) if b > a => ((a * f64::from(rate)) as u32, (b * f64::from(rate)) as u32),
+            _ => (0, 0),
+        };
+        zones.push(EpZone {
+            root: z.root as i16,
+            lo: z.lo as i16,
+            hi: z.hi as i16,
+            vlo: z.vlo as f32,
+            vhi: z.vhi as f32,
+            offset,
+            frames: frames as u32,
+            rate,
+            loop_a,
+            loop_b,
+            gain: libm::powf(10.0, (gain_db + z.gain_db) as f32 / 20.0),
+            tune: z.tune as f32,
+        });
+    }
+    (zones, pcm)
+}
+
 /// Validates notes and controls, sorts the notes (engine.cpp `buildTrack`) and builds the
 /// instrument source. `plan.notes` is sorted in place. Control thread.
 pub(crate) fn build(
@@ -472,11 +533,14 @@ pub(crate) fn build(
         tail = inst.tail_seconds();
         built.instrument_tail = tail;
         built.stereo = true;
+        let (ep_zones, ep_pcm) = ember_bank(k, &t.source.sample_set_id, sets, assets);
         engine = Some(PluginEngine::Vintage {
             instrument: inst,
             converted: Vec::with_capacity(MAX_PLUGIN_EVENTS + 8),
             left: vec![0.0; max_block.max(1) as usize],
             right: vec![0.0; max_block.max(1) as usize],
+            ep_zones,
+            ep_pcm,
         });
     }
     let mut samples = ResolvedSet::default();
@@ -836,7 +900,8 @@ impl Vintage {
             }
         }
         let (converted, instrument, left, right) = match &mut self.engine {
-            PluginEngine::Vintage { instrument, converted, left, right } => {
+            PluginEngine::Vintage { instrument, converted, left, right, ep_zones, ep_pcm } => {
+                instrument.bind_ep(ep_zones.as_ptr(), ep_zones.len(), ep_pcm.as_ptr());
                 (converted, instrument, left, right)
             }
             PluginEngine::Wave { processor, host } => {

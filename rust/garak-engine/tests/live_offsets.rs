@@ -43,6 +43,7 @@ fn instruments() -> Vec<(&'static str, TrackPlan)> {
         }),
         ("okgu-ep", instrument(SourceKind::BuiltinSynth, "okgu-ep")),
         ("hanbam-106", instrument(SourceKind::BuiltinSynth, "hanbam-106")),
+        ("ember-rb706", instrument(SourceKind::BuiltinSynth, "ember-rb706")),
         ("wave", instrument(SourceKind::NativeWavetable, "wavetable")),
     ]
 }

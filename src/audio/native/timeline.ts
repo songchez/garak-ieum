@@ -1,6 +1,6 @@
 import { isSampleRate, type SampleRate } from '../../core/audioSettings'
 import { EFFECT_DEFS, type ParamDef } from '../../core/devices'
-import { instrumentDef, isInstrumentId } from '../../core/instruments'
+import { instrumentDef, isInstrumentId, playbackSampleSet } from '../../core/instruments'
 import { quarterNotesPerBar, validateTimeSignature } from '../../core/meter'
 import { meterMapOf } from '../../core/meterMap'
 import { audibleTrackIds, audioWindows, clipOccurrences, isTrackEnabled, loopEnd, playbackControllers, playbackNotes, playbackSustain, type Occurrence } from '../../core/playback'
@@ -54,7 +54,7 @@ export type NativeTrackSource =
   | { readonly kind: 'audio' }
   | { readonly kind: 'native-wavetable'; readonly instrumentId: 'wavetable'; readonly isKit: false; readonly patch: WavetablePatch }
   | { readonly kind: 'vst3'; readonly plugin: NativePluginInstance; readonly isKit: false }
-  | { readonly kind: 'builtin-synth'; readonly instrumentId: string; readonly isKit: boolean; readonly params: Readonly<Record<string, number>> }
+  | { readonly kind: 'builtin-synth'; readonly instrumentId: string; readonly isKit: boolean; readonly params: Readonly<Record<string, number>>; readonly sampleSetId?: string }
   | { readonly kind: 'builtin-sampled'; readonly instrumentId: string; readonly sampleSetId: string; readonly isKit: boolean; readonly params: Readonly<Record<string, number>> }
 
 export interface NativeBuiltinInsert {
@@ -250,7 +250,9 @@ function source(track: Track): NativeTrackSource {
     }
   }
   const common = { instrumentId: def.id, isKit: def.isKit, params: parameters(def.params, track.instrumentParams) }
-  if (def.kind === 'sampled' && def.set) return { kind: 'builtin-sampled', ...common, sampleSetId: def.set }
+  const sampleSet = playbackSampleSet(def)
+  if (def.kind === 'sampled' && sampleSet) return { kind: 'builtin-sampled', ...common, sampleSetId: sampleSet }
+  if (sampleSet) return { kind: 'builtin-synth', ...common, sampleSetId: sampleSet }
   return { kind: 'builtin-synth', ...common }
 }
 

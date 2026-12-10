@@ -1,5 +1,5 @@
 /**
- * Why the vintage instruments (옥구슬 EP · 한밤 106) cannot sound, per engine. They exist only in the Rust
+ * Why the vintage instruments (옥구슬 EP · 한밤 106 · 엠버 RB706) cannot sound, per engine. They exist only in the Rust
  * instrument core: on the web it is part of the render engine (garak-engine.wasm), on the desktop the host
  * links it. Without it the instruments stay in the library, editable and saved, but greyed out and silent.
  */

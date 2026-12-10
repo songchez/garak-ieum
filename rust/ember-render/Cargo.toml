@@ -1,0 +1,17 @@
+[package]
+name = "ember-render"
+description = "Offline renderer for Ember-RB706 (the same garak-dsp instrument the app plays)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "ember-render"
+path = "src/main.rs"
+
+[dependencies]
+garak-dsp = { path = "../garak-dsp" }
+
+[lints]

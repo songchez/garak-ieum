@@ -80,6 +80,28 @@ export function AdsrGraph({ attack, decay, sustain, release, gate }: { attack: n
   </Graph>
 }
 
+const PHASER_BOX: Box = { w: 220, h: 56, pad: 6 }
+/** Explanatory picture of the 4-stage sweep: centre ± depth×1.15 octaves, matching the DSP. */
+export function PhaserSweep({ manual, depth, rate, spread }: { manual: number; depth: number; rate: number; spread: number }) {
+  const box = PHASER_BOX
+  const pad = box.pad ?? 4
+  const oct = depth * 1.15
+  const lo = Math.max(40, manual * 2 ** -oct)
+  const hi = Math.min(12000, manual * 2 ** oct)
+  const xOf = (f: number) => {
+    const t = Math.log(f / 40) / Math.log(12000 / 40)
+    return pad + Math.min(1, Math.max(0, t)) * (box.w - pad * 2)
+  }
+  const y = box.h / 2
+  return <Graph box={box} label={`페이저 중심 ${Math.round(manual)} Hz, 깊이 ${Math.round(depth * 100)}%, ${rate.toFixed(2)} Hz, 좌우 ${Math.round(spread)}도. 스윕 약 ${Math.round(lo)}–${Math.round(hi)} Hz`}>
+    <line className="vt-grid" x1={pad} y1={y} x2={box.w - pad} y2={y}/>
+    <line className="vt-curve" x1={xOf(lo)} y1={y - 8} x2={xOf(hi)} y2={y - 8}/>
+    <circle className="vt-dot" cx={xOf(manual)} cy={y - 8} r={3}/>
+    <text className="vt-graph-text" x={pad} y={box.h - 6}>{Math.round(lo)} Hz</text>
+    <text className="vt-graph-text" x={box.w - pad} y={box.h - 6} textAnchor="end">{Math.round(hi)} Hz</text>
+  </Graph>
+}
+
 const LFO_BOX: Box = { w: 180, h: 56, pad: 5 }
 export function LfoDisplay({ rate, delay }: { rate: number; delay: number }) {
   const box = LFO_BOX, { line, envelope } = lfoPath(rate, delay, box)

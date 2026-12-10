@@ -1,7 +1,7 @@
 import { INSTRUMENT_PARAMS, SAMPLED_KIT_PARAMS, SAMPLED_PARAMS, SAMPLED_PIANO_PARAMS, type ParamDef, type SynthId } from './devices'
 import type { SampleAttribution } from './types'
 import { WAVETABLE_DEFINITION } from '../devices/wavetable-synth/definition'
-import { HANBAM_106_DEFINITION, OKGU_EP_DEFINITION } from '../devices/vintage/definition'
+import { EMBER_RB706_DEFINITION, HANBAM_106_DEFINITION, OKGU_EP_DEFINITION } from '../devices/vintage/definition'
 
 /** native: IEUM WAVE (native host only); vintage: the Rust instrument core (native engine or garak-engine.wasm). */
 export type InstrumentKind = 'synth' | 'sampled' | 'native' | 'vintage'
@@ -69,6 +69,7 @@ export const INSTRUMENTS: readonly InstrumentDef[] = [
   synth('pluck', 'Glass Pluck', '글라스 플럭', 'PLUCK SYNTH', 'synth', 'note', '#d98a9f', '반짝이는 짧은 플럭 사운드'),
   OKGU_EP_DEFINITION,
   HANBAM_106_DEFINITION,
+  EMBER_RB706_DEFINITION,
   sampled('grand', 'salamander', 'Grand Piano', '그랜드 피아노', 'SAMPLED GRAND', 'piano', false, '#d9b45a', '네 단계 세기로 녹음한 밝고 또렷한 그랜드'),
   sampled('concert-grand', 'bitklavier', 'Concert Grand', '콘서트 그랜드', 'SAMPLED CONCERT GRAND', 'piano', false, '#c79a4b', '공연장에서 녹음한 깊고 풍성한 콘서트 그랜드'),
   sampled('wurlitzer', 'wurlitzer', 'Reed EP', '리드 EP', 'SAMPLED EP', 'keys', false, '#6f9fd0', '따뜻하게 일그러지는 빈티지 전기 피아노'),
@@ -102,11 +103,20 @@ export const previewPitch = (def: InstrumentDef): number => def.isKit ? 38 : def
 
 export const SAMPLE_SETS: readonly string[] = [...new Set(INSTRUMENTS.flatMap(def => def.set ? [def.set] : []))]
 
+/** Sample folder a track should load. Ember is a vintage instrument, so `set` stays unset
+ * (only sampled instruments carry one) and the Rhodes bank is named here. */
+export function playbackSampleSet(def: InstrumentDef): string | undefined {
+  if (def.set) return def.set
+  if (def.id === 'ember-rb706') return 'rhodes-mk2'
+  return undefined
+}
+
 /** Static mirror of the manifest attributions, shown in the about dialog before any set loads. */
 export const SAMPLE_CREDITS: readonly (SampleAttribution & { instruments: string })[] = [
   { title: 'Accurate-Salamander Grand Piano V6.2e (Salamander Grand Piano V3)', author: 'Alexander Holm · Chisato Yamauchi (Accurate-Salamander Project)', license: 'CC BY 3.0', url: 'https://www.ir.isas.jaxa.jp/~cyamauch/AccurateSalamander/', instruments: 'Grand Piano' },
   { title: 'The bitKlavier Grand', author: 'Dan Trueman · Andrés Villalta · Matt Wang et al. (Princeton University)', license: 'CC BY 4.0', url: 'https://bitklavier.com/the-bitklavier-grand/', instruments: 'Concert Grand' },
   { title: 'Wurlitzer EP200', author: 'Greg Sullivan', license: 'CC BY 3.0 / 4.0', instruments: 'Reed EP' },
+  { title: 'C_S Fender Rhodes Mark II', author: 'tim.kahn', license: 'CC BY 4.0', url: 'https://freesound.org/people/tim.kahn/packs/3957/', licenseUrl: 'https://creativecommons.org/licenses/by/4.0/', instruments: 'Ember Phase EP · Coastline EP' },
   { title: 'Virtuosity Drums', author: 'Versilian Studios · Karoryfer Samples', license: 'CC0', instruments: 'Studio Kit' },
   { title: 'VCSL (Versilian Community Sample Library)', author: 'Versilian Studios', license: 'CC0', url: 'https://github.com/sgossner/VCSL', instruments: 'Studio Kit · Lo-fi Kit' },
   { title: 'Gogodze Phu Vol II', author: 'Karoryfer Samples', license: 'CC0', instruments: 'Lo-fi Kit' },

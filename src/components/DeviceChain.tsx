@@ -6,7 +6,7 @@ import type { AudioState } from '../core/audioSettings'
 import { EFFECT_DEFS, paramValue, type ParamDef } from '../core/devices'
 import { effectLabel } from '../devices/effects/registry'
 import { effectDeviceName } from '../core/sigimsaeDevices'
-import { instrumentDef } from '../core/instruments'
+import { instrumentDef, playbackSampleSet } from '../core/instruments'
 import { ZOOM_LIMITS, zoomBy, type ZoomHandle } from '../core/zoom'
 import { useZoomHandle, useZoomWheel } from './useZoomWheel'
 import { Icon } from './Icon'
@@ -15,7 +15,7 @@ import { MiniMeter } from './Timeline'
 import { InstrumentOptions } from './InstrumentOptions'
 import { combineWavetablePatch, type WavetablePatch } from '../devices/wavetable-synth/model'
 import { instrumentUnavailableReason } from '../audio/instrumentSupport'
-import { isVintageInstrument, OKGU_EP_ID } from '../devices/vintage/params'
+import { EMBER_RB706_ID, isVintageInstrument, OKGU_EP_ID } from '../devices/vintage/params'
 import { loadUserPresets } from '../devices/vintage/userPresets'
 import { currentPreset, VINTAGE_NAMES } from '../devices/vintage/ui/presetActions'
 import { useInstrumentAvailability } from './useInstrumentAvailability'
@@ -32,7 +32,7 @@ const GuitarRigSummary = lazy(() => import('./GuitarRig').then(module => ({ defa
 const WavetableSynth = lazy(() => import('../devices/wavetable-synth/WavetableSynth').then(module => ({ default: module.WavetableSynth })))
 const VintageEditor = lazy(() => import('../devices/vintage/ui/VintageEditor').then(module => ({ default: module.VintageEditor })))
 /** The vintage source card keeps a compact subset; the rest lives in the editor overlay. */
-const VINTAGE_CARD_PARAMS:Record<string,readonly string[]>={[OKGU_EP_ID]:['tone','bark','bell','tremDepth','drive','level'],'hanbam-106':['cutoff','resonance','envAmount','attack','release','level']}
+const VINTAGE_CARD_PARAMS:Record<string,readonly string[]>={[OKGU_EP_ID]:['tone','bark','bell','tremDepth','drive','level'],'hanbam-106':['cutoff','resonance','envAmount','attack','release','level'],[EMBER_RB706_ID]:['tone','phMix','phRate','cutoff','attack','level']}
 
 const VOLUME:ParamDef={id:'volume',label:'볼륨',min:0,max:1.5,default:.7,unit:'gain'}
 const PAN:ParamDef={id:'pan',label:'팬',min:-1,max:1,default:0,unit:'pan'}
@@ -123,6 +123,7 @@ export function DeviceChain({track:liveTrack,engine,scale=1,onScaleChange,zoomRe
   const openRig=rigEditor?.trackId===track.id?track.devices.find(device=>device.id===rigEditor.deviceId&&device.type==='guitar-rig'):undefined
   const rig=openRig&&openRig.type!=='vst3'?openRig:undefined
   const def=instrumentDef(track.instrument)
+  const sampleSet=playbackSampleSet(def)
   const defs=def.params
   const [waveEditorTrackId,setWaveEditorTrackId]=useState<string|null>(null)
   const [vintageEditorTrackId,setVintageEditorTrackId]=useState<string|null>(null)
@@ -156,7 +157,7 @@ export function DeviceChain({track:liveTrack,engine,scale=1,onScaleChange,zoomRe
       <AutomationScope.Provider value={{trackId:track.id,kind:'instrument'}}><div className="dc-knobs" style={{'--cols':Math.ceil(cardDefs.length/2)} as React.CSSProperties}>{cardDefs.map(d=><Knob key={d.id} def={d} value={paramValue(defs,track.instrumentParams,d.id)} color={track.color} onChange={v=>on.onInstrumentParam(d.id,v)}/>)}</div></AutomationScope.Provider>
       {wavePatch&&<div className="dc-wave-entry"><span>{wavePatch.metadata.name}</span><button onClick={()=>setWaveEditorTrackId(track.id)} aria-label="IEUM WAVE 편집기 열기"><Icon name="synth" size={14}/> IEUM WAVE 열기 <Icon name="right" size={12}/></button><small>{canPlay(track.instrument)?'네이티브 음원 연결됨':'음색 편집 · 저장 가능 / 엔진 연결 대기'}</small></div>}
       {vintage&&vintagePreset&&<div className="dc-wave-entry dc-vintage-entry"><span title={vintagePreset.detail}>{vintagePreset.name}</span><button onClick={()=>setVintageEditorTrackId(track.id)} aria-label={`${VINTAGE_NAMES[vintage]} 편집기 열기`}><Icon name={def.icon} size={14}/> {VINTAGE_NAMES[vintage]} 열기 <Icon name="right" size={12}/></button><small title={unavailable||undefined}>{unavailable?'음색 편집 · 저장 가능 / 엔진 연결 대기':'Rust 음원 연결됨'}</small></div>}
-      {def.set&&<SampleCredit engine={engine} setId={def.set}/>}
+      {sampleSet&&<SampleCredit engine={engine} setId={sampleSet}/>}
     </section>:<section className="dc-card dc-source" role="listitem" aria-label="오디오 입력">
       <header className="dc-head"><span className="dc-icon"><Icon name="wave" size={14}/></span><strong>오디오 입력</strong></header>
       <p className="dc-note">이 트랙의 오디오 클립 신호가 오른쪽 시김새를 차례로 지나 출력으로 갑니다.</p>

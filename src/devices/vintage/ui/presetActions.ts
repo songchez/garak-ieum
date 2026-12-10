@@ -1,9 +1,9 @@
-import { HANBAM_106_ID, OKGU_EP_ID, VINTAGE_PARAMS, type VintageInstrumentId } from '../params'
+import { EMBER_RB706_ID, HANBAM_106_ID, OKGU_EP_ID, VINTAGE_PARAMS, type VintageInstrumentId } from '../params'
 import { matchingPreset, presetParams, VINTAGE_PRESETS } from '../presets'
 import { sanitizePresetParams, type VintageUserPreset } from '../userPresets'
 
 /** Display names of the vintage instruments (header, undo labels). */
-export const VINTAGE_NAMES: Readonly<Record<VintageInstrumentId, string>> = { [OKGU_EP_ID]: '옥구슬 EP', [HANBAM_106_ID]: '한밤 106' }
+export const VINTAGE_NAMES: Readonly<Record<VintageInstrumentId, string>> = { [OKGU_EP_ID]: '옥구슬 EP', [HANBAM_106_ID]: '한밤 106', [EMBER_RB706_ID]: '엠버 RB706' }
 /** Shown when the current sound matches no factory or user preset. */
 export const CUSTOM_PRESET_NAME = '사용자 설정'
 export const USER_PREFIX = 'user:'

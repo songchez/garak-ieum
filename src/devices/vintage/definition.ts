@@ -1,4 +1,4 @@
-import { HANBAM_106_ID, HANBAM_106_PARAMS, OKGU_EP_ID, OKGU_EP_PARAMS } from './params'
+import { EMBER_RB706_ID, EMBER_RB706_PARAMS, HANBAM_106_ID, HANBAM_106_PARAMS, OKGU_EP_ID, OKGU_EP_PARAMS } from './params'
 
 /**
  * Library entries (악기 › 빈티지). `kind: 'vintage'`: the DSP is the Rust core — the native engine
@@ -31,4 +31,18 @@ export const HANBAM_106_DEFINITION = {
   color: '#c48ad9',
   description: '보이스마다 DCO 하나, 24 dB 필터와 그 스테레오 코러스 — 한밤의 80년대 폴리 신스',
   params: HANBAM_106_PARAMS,
+} as const
+
+export const EMBER_RB706_DEFINITION = {
+  id: EMBER_RB706_ID,
+  name: 'Ember-RB706',
+  nameKo: '엠버 RB706',
+  type: 'PHASE KEYS',
+  category: 'vintage',
+  kind: 'vintage',
+  isKit: false,
+  icon: 'keys',
+  color: '#e0a06a',
+  description: '페이저 전기 피아노와 가벼운 FM·폴리 신스. 기본 음색은 로즈 샘플 위의 Ember Phase EP',
+  params: EMBER_RB706_PARAMS,
 } as const
