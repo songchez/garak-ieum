@@ -15,14 +15,14 @@ const fn d(id: &'static str, default: f64, min: f64, max: f64) -> ParamDef {
 pub const PARAMS: &[ParamDef] = &[
     // `tone` is index 0, like the other vintage instruments: the shared parity scene drives
     // parameter 0 to its maximum, and that must not switch the engine (which clears voices).
-    d("tone", 0.35, -1.0, 1.0),
+    d("tone", 0.5, -1.0, 1.0),
     d("engine", 3.0, 0.0, 3.0),
     d("attack", 0.028, 0.001, 4.0),
     d("decay", 18.0, 0.05, 30.0),
     d("sustain", 1.0, 0.0, 1.0),
     d("release", 0.4, 0.02, 8.0),
     d("dynamics", 0.65, 0.0, 1.0),
-    d("drive", 0.12, 0.0, 1.0),
+    d("drive", 0.16, 0.0, 1.0),
     d("tune", 0.0, -100.0, 100.0),
     d("level", 1.0, 0.0, 2.0),
     d("bark", 0.36, 0.0, 1.0),
@@ -38,9 +38,9 @@ pub const PARAMS: &[ParamDef] = &[
     d("envAmount", 0.3, -1.0, 1.0),
     d("phMix", 0.55, 0.0, 1.0),
     d("phRate", 1.25, 0.05, 8.0),
-    d("phDepth", 0.72, 0.0, 1.0),
+    d("phDepth", 0.66, 0.0, 1.0),
     d("phManual", 1200.0, 80.0, 4000.0),
-    d("phFeedback", 0.6, -0.85, 0.85),
+    d("phFeedback", 0.5, -0.85, 0.85),
     d("phSpread", 172.0, 0.0, 180.0),
     d("chorus", 0.0, 0.0, 3.0),
     d("chorusMix", 0.35, 0.0, 1.0),

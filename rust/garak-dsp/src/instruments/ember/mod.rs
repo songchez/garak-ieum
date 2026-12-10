@@ -70,6 +70,10 @@ struct Voice {
     zg: f64,
     lp: f64,
     lp_k: f64,
+    /// 0..1, how hard the strike is. Opens the high band and a little bark.
+    bright: f64,
+    drift: f64,
+    drift0: f64,
 }
 
 impl Default for Voice {
@@ -117,6 +121,9 @@ impl Default for Voice {
             zg: 1.0,
             lp: 0.0,
             lp_k: 1.0,
+            bright: 0.0,
+            drift: 0.0,
+            drift0: 0.0,
         }
     }
 }
@@ -812,10 +819,18 @@ fn tick_env(v: &mut Voice, attack_k: f64, decay_k: f64, release_k: f64, sustain:
     }
 }
 
+fn detune_cents(pitch: u8) -> f64 {
+    let h = u32::from(pitch).wrapping_mul(0x45d9_f3b3) >> 16;
+    (f64::from(h & 0xffff) / 65535.0 - 0.5) * 6.0
+}
+
 fn arm_sample(v: &mut Voice, z: &EpZone, vel: f64, rate: f64, factor: f64) {
-    let semis = (f64::from(v.pitch) - f64::from(z.root)) / 12.0 + f64::from(z.tune) / 1200.0;
+    // A few cents of fixed detune per key, so a chord shimmers instead of stacking identical samples.
+    let semis = (f64::from(v.pitch) - f64::from(z.root)) / 12.0
+        + (f64::from(z.tune) + detune_cents(v.pitch)) / 1200.0;
     let ratio = dmath::exp2(semis) * f64::from(z.rate.max(1)) / rate;
-    let fc = 650.0 + 9_000.0 * vel * vel;
+    // Soft stays round; hard opens past 6 kHz and adds a little edge in tick_sample.
+    let fc = 900.0 + 7_200.0 * vel * vel;
     v.samp = true;
     v.pos = 0.0;
     v.step_base = ratio;
@@ -824,9 +839,19 @@ fn arm_sample(v: &mut Voice, z: &EpZone, vel: f64, rate: f64, factor: f64) {
     v.len = z.frames;
     v.loop_a = z.loop_a;
     v.loop_b = z.loop_b;
-    v.zg = f64::from(z.gain) * 0.45;
+    v.zg = f64::from(z.gain) * 0.42;
     v.lp = 0.0;
     v.lp_k = dmath::one_pole(1.0 / (core::f64::consts::TAU * fc), rate);
+    v.bright = vel * vel;
+    v.drift = 0.0;
+    v.drift0 = (f64::from(v.pitch) * 0.173) % 1.0;
+}
+
+fn hermite(xm1: f64, x0: f64, x1: f64, x2: f64, t: f64) -> f64 {
+    let c1 = 0.5 * (x1 - xm1);
+    let c2 = xm1 - 2.5 * x0 + 2.0 * x1 - 0.5 * x2;
+    let c3 = 0.5 * (x2 - xm1) + 1.5 * (x0 - x1);
+    x0 + t * (c1 + t * (c2 + t * c3))
 }
 
 fn tick_sample(v: &mut Voice, pcm: *const f32) -> f64 {
@@ -845,13 +870,24 @@ fn tick_sample(v: &mut Voice, pcm: *const f32) -> f64 {
     }
     let i = pos as u32;
     let frac = pos - f64::from(i);
-    // `off + i + 1` stays inside this zone: pos is below len - 1.
-    let s0 = unsafe { f64::from(*pcm.add((v.off + i) as usize)) };
-    let s1 = unsafe { f64::from(*pcm.add((v.off + i + 1) as usize)) };
-    let s = s0 + (s1 - s0) * frac;
+    let last = v.len.saturating_sub(1);
+    let at = |k: u32| {
+        let k = k.min(last);
+        unsafe { f64::from(*pcm.add((v.off + k) as usize)) }
+    };
+    let s = hermite(at(i.saturating_sub(1)), at(i), at(i + 1), at(i + 2), frac);
     v.lp += (s - v.lp) * v.lp_k;
-    v.pos = pos + v.step;
-    v.lp * v.zg
+    let hp = s - v.lp;
+    // Hard strikes fold the top a little (tine bark) instead of only opening a lowpass.
+    let edge = hp - v.bright * hp * hp * hp * 0.22;
+    let open = 0.28 + 0.85 * v.bright;
+    v.drift += 0.15 / 48_000.0 * (v.step.max(0.25));
+    if v.drift >= 1.0 {
+        v.drift -= dmath::floor(v.drift);
+    }
+    let wobble = 1.0 + 0.0007 * dmath::sin_cycles(v.drift + v.drift0);
+    v.pos = pos + v.step * wobble;
+    (v.lp + open * edge) * v.zg
 }
 
 fn tick_tine(v: &mut Voice, noise: &mut Noise, hammer_decay: f64) -> f64 {

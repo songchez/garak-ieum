@@ -66,7 +66,7 @@ const PRESETS: &[Preset] = &[
         name: "Ember Phase EP",
         params: &[
             ("engine", 3.0),
-            ("tone", 0.35),
+            ("tone", 0.5),
             ("attack", 0.028),
             ("decay", 18.0),
             ("sustain", 1.0),
@@ -75,12 +75,12 @@ const PRESETS: &[Preset] = &[
             ("voicing", 0.45),
             ("hammer", 0.22),
             ("tonebar", 0.28),
-            ("drive", 0.12),
+            ("drive", 0.16),
             ("phMix", 0.55),
             ("phRate", 1.25),
-            ("phDepth", 0.72),
+            ("phDepth", 0.66),
             ("phManual", 1200.0),
-            ("phFeedback", 0.6),
+            ("phFeedback", 0.5),
             ("phSpread", 172.0),
             ("tremDepth", 0.0),
             ("chorus", 0.0),
@@ -99,15 +99,16 @@ const PRESETS: &[Preset] = &[
         name: "Coastline EP",
         params: &[
             ("engine", 3.0),
-            ("tone", 0.45),
-            ("attack", 0.012),
-            ("decay", 1.4),
-            ("sustain", 0.1),
-            ("release", 0.35),
+            ("tone", 0.62),
+            ("attack", 0.02),
+            ("decay", 0.85),
+            ("sustain", 0.0),
+            ("release", 0.28),
             ("phMix", 0.0),
-            ("chorus", 0.0),
+            ("chorus", 1.0),
+            ("chorusMix", 0.2),
             ("tremDepth", 0.0),
-            ("drive", 0.1),
+            ("drive", 0.14),
         ],
         phrase: &[(52, 0.8, 0.0, 2.4), (55, 0.72, 0.0, 2.4), (59, 0.7, 0.0, 2.4), (64, 0.66, 0.0, 2.4)],
     },
@@ -592,9 +593,14 @@ fn render(
 struct Space {
     reverb: [f64; 7],
     delay: Option<[f64; 10]>,
+    /// threshold dB, ratio, attack ms, release ms, makeup dB.
+    comp: Option<[f64; 5]>,
 }
 
 fn apply_space(left: &mut [f32], right: &mut [f32], sr: f64, space: &Space) -> Result<(), String> {
+    if let Some(comp) = space.comp.as_ref() {
+        run_comp(comp, left, right, sr)?;
+    }
     if let Some(delay) = space.delay.as_ref() {
         run_delay(delay, left, right, sr)?;
     }
@@ -617,6 +623,14 @@ fn apply_space(left: &mut [f32], right: &mut [f32], sr: f64, space: &Space) -> R
     Ok(())
 }
 
+fn run_comp(values: &[f64; 5], left: &mut [f32], right: &mut [f32], sr: f64) -> Result<(), String> {
+    let mut storage = vec![0.0f32; Fx::storage_len(EffectKind::Compressor, sr, 0)];
+    let mut fx = Fx::new(EffectKind::Compressor, sr, 72.0, values, &mut storage, &[], 0)
+        .map_err(|_| "compressor init failed".to_string())?;
+    fx.process_planar(left, right);
+    Ok(())
+}
+
 fn run_delay(values: &[f64; 10], left: &mut [f32], right: &mut [f32], sr: f64) -> Result<(), String> {
     let ir_len = 0usize;
     let mut storage = vec![0.0f32; Fx::storage_len(EffectKind::Delay, sr, ir_len)];
@@ -635,16 +649,26 @@ fn space_for(id: &str) -> Space {
     let rev = |amount, size, tone, kind, pre, low, dry| Space {
         reverb: [amount, size, tone, kind, pre, low, dry],
         delay: None,
+        comp: None,
     };
+    // Gentle polish: threshold, ratio, attack ms, release ms, makeup dB.
+    let glue = [-16.0, 2.2, 8.0, 160.0, 1.2];
     // Delay catalog: amount, time, feedback, tone, lowcut, age, sync, ms, mode, dry.
     let slap = |ms: f64, amount: f64, feedback: f64| {
         Some([amount, 0.5, feedback, 4200.0, 180.0, 0.15, 0.0, ms, 0.0, 1.0])
     };
     match id {
         // Long plate (~3.2 s at size 1). A short plate's early energy is too thin to hear on a solo piano.
-        "phase-ep" => rev(1.0, 1.0, 6400.0, 2.0, 26.0, 170.0, 0.5),
-        // Smaller plate so the FM EP stays nearly mono.
-        "coastline" => rev(0.7, 0.7, 9000.0, 2.0, 16.0, 190.0, 0.78),
+        "phase-ep" => {
+            let mut s = rev(0.85, 0.85, 7200.0, 2.0, 22.0, 180.0, 0.68);
+            s.comp = Some(glue);
+            s
+        }
+        "coastline" => {
+            let mut s = rev(0.42, 0.4, 9000.0, 2.0, 14.0, 200.0, 0.88);
+            s.comp = Some(glue);
+            s
+        }
         "velvet-keys" => rev(1.0, 0.85, 6200.0, 2.0, 16.0, 180.0, 0.55),
         "glass-bells" => rev(1.0, 0.9, 14000.0, 2.0, 8.0, 260.0, 0.58),
         "silk-strings" => rev(1.0, 0.62, 6000.0, 0.0, 32.0, 150.0, 0.55),

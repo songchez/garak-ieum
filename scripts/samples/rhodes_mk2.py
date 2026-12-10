@@ -71,6 +71,19 @@ def label_midi(label: str) -> int:
     return (int(match.group(3)) + 1) * 12 + pc
 
 
+def shift_audio(audio: np.ndarray, semitones: int) -> np.ndarray:
+    """Resample so the note sounds `semitones` higher and decays a little faster."""
+    ratio = 2.0 ** (semitones / 12.0)
+    src = audio[:, 0]
+    n = max(8, int(round(len(src) / ratio)))
+    y = np.interp(np.linspace(0, len(src) - 1, n), np.arange(len(src)), src).astype(np.float32)
+    fade = min(len(y) // 4, int(0.05 * RATE))
+    if fade > 1:
+        y[:fade] *= np.linspace(0.0, 1.0, fade, dtype=np.float32)
+        y[-fade:] *= np.linspace(1.0, 0.0, fade, dtype=np.float32)
+    return y.reshape(-1, 1)
+
+
 def pitch_midi(audio: np.ndarray) -> tuple[int, float]:
     """Nearest MIDI note and the cents error of the measured fundamental."""
     mono = audio[:, 0]
@@ -120,6 +133,14 @@ def main() -> None:
             continue
         dedup.append(item)
     chosen = dedup
+    # The pack has no notes between sounding E4 (64) and D6 (86). Pre-shift the E4
+    # recording in 3-semitone steps so playback stays within about ±2 semitones.
+    source64 = next((item for item in chosen if item[1] == 64), None)
+    if source64 is not None:
+        for semi in (3, 6, 9, 12, 15, 18):
+            shifted = shift_audio(source64[3], semi)
+            chosen.append((f"from64+{semi}", 64 + semi, 0.0, shifted))
+        chosen.sort(key=lambda item: item[1])
     roots = [m for _, m, _, _ in chosen]
     spans = key_ranges(roots, lo=21, hi=108)
     clips = {}
@@ -143,8 +164,9 @@ def main() -> None:
         "changes": (
             "Selected notes about every 3–4 semitones from Freesound pack 3957 "
             "(public high-quality previews; the lossless download requires a Freesound login). "
-            "Trimmed to about 5 s with a fade, one velocity layer, pitch-checked, "
-            "normalized, encoded to Opus 64 kbps and AAC 128 kbps."
+            "Trimmed to about 5 s with a fade, one velocity layer, pitch-checked. "
+            "The missing upper register is the same E4 note resampled up in 3-semitone steps. "
+            "Encoded to Opus 64 kbps and AAC 128 kbps."
         ),
     }
     Manifest(

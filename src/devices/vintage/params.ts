@@ -71,14 +71,14 @@ const choice = (value: number, label: string) => ({ value, label })
 
 /** Defaults are the Ember Phase EP preset. Ids match `instruments/ember/params.rs` (append only). */
 export const EMBER_RB706_PARAMS: readonly ParamDef[] = [
-  { id: 'tone', label: '톤', min: -1, max: 1, default: 0.35, unit: 'signed' },
+  { id: 'tone', label: '톤', min: -1, max: 1, default: 0.5, unit: 'signed' },
   { id: 'engine', label: '엔진', min: 0, max: 3, default: 3, unit: 'x', options: [choice(0, '타인'), choice(1, 'FM'), choice(2, '폴리'), choice(3, '샘플')] },
   { id: 'attack', label: '어택', min: 0.001, max: 4, default: 0.028, unit: 's', scale: 'log' },
   { id: 'decay', label: '울림', min: 0.05, max: 30, default: 18, unit: 's', scale: 'log' },
   pct('sustain', '서스테인', 1),
   { id: 'release', label: '릴리즈', min: 0.02, max: 8, default: 0.4, unit: 's', scale: 'log' },
   pct('dynamics', '다이내믹', 0.65),
-  pct('drive', '드라이브', 0.12),
+  pct('drive', '드라이브', 0.16),
   { id: 'tune', label: '튠', min: -100, max: 100, default: 0, unit: 'ct' },
   level,
   pct('bark', '바크', 0.36),
@@ -94,9 +94,9 @@ export const EMBER_RB706_PARAMS: readonly ParamDef[] = [
   { id: 'envAmount', label: '필터 엔벨로프', min: -1, max: 1, default: 0.3, unit: 'signed' },
   pct('phMix', '페이저 믹스', 0.55),
   { id: 'phRate', label: '페이저 속도', min: 0.05, max: 8, default: 1.25, unit: 'hz', scale: 'log' },
-  pct('phDepth', '페이저 깊이', 0.72),
+  pct('phDepth', '페이저 깊이', 0.66),
   { id: 'phManual', label: '페이저 중심', min: 80, max: 4000, default: 1200, unit: 'hz', scale: 'log' },
-  { id: 'phFeedback', label: '페이저 피드백', min: -0.85, max: 0.85, default: 0.6, unit: 'signed' },
+  { id: 'phFeedback', label: '페이저 피드백', min: -0.85, max: 0.85, default: 0.5, unit: 'signed' },
   { id: 'phSpread', label: '페이저 폭', min: 0, max: 180, default: 172, unit: 'x' },
   { id: 'chorus', label: '코러스', min: 0, max: 3, default: 0, unit: 'x', options: [choice(0, '끔'), choice(1, 'I'), choice(2, 'II'), choice(3, 'I+II')] },
   pct('chorusMix', '코러스 믹스', 0.35),

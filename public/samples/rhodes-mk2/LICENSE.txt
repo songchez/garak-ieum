@@ -4,7 +4,7 @@ Source: https://freesound.org/people/tim.kahn/packs/3957/
 
 Licensed under CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/).
 
-Changes made for this project: Selected notes about every 3–4 semitones from Freesound pack 3957 (public high-quality previews; the lossless download requires a Freesound login). Trimmed to about 5 s with a fade, one velocity layer, pitch-checked, normalized, encoded to Opus 64 kbps and AAC 128 kbps.
+Changes made for this project: Selected notes about every 3–4 semitones from Freesound pack 3957 (public high-quality previews; the lossless download requires a Freesound login). Trimmed to about 5 s with a fade, one velocity layer, pitch-checked. The missing upper register is the same E4 note resampled up in 3-semitone steps. Encoded to Opus 64 kbps and AAC 128 kbps.
 
 Each sound page states “Attribution 4.0” and links to https://creativecommons.org/licenses/by/4.0/ with the summary “You are free to share (to copy, distribute and transmit) and to remix (to adapt and modify)”. Example: https://freesound.org/people/tim.kahn/sounds/65755/
 The instrument is a Fender Rhodes Mark II 73 Stage Piano, recorded from the harp through a tube preamp. jRhodes3 was not used (those samples are CC BY-NC).
