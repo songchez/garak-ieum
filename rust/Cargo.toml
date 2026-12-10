@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["garak-dsp", "garak-engine", "garak-engine-wasm", "garak-ffi"]
+members = ["garak-dsp", "garak-engine", "garak-engine-wasm", "garak-ffi", "ember-render"]
 
 [workspace.package]
 version = "0.1.0"

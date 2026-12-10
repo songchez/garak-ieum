@@ -1,5 +1,5 @@
 import { ParamKnob, Section, Segmented, useVintage } from './controls'
-import { AdsrGraph, DamperCurve, DcoPreview, FilterResponse, LfoDisplay, PickupCurve, TremoloDisplay } from './graphs'
+import { AdsrGraph, DamperCurve, DcoPreview, FilterResponse, LfoDisplay, PhaserSweep, PickupCurve, TremoloDisplay } from './graphs'
 
 /** 옥구슬 EP: tine + hammer, pickup, damper, tremolo/autopan, amp. */
 export function OkguEpPanel() {
@@ -56,6 +56,40 @@ export function Hanbam106Panel() {
     </Section>
     <Section eyebrow="OUTPUT" title="출력" className="vt-amp">
       <ParamKnob id="level" size={46}/>
+    </Section>
+  </div>
+}
+
+/** Ember-RB706: tine, FM and subtractive engines share one envelope and effect chain. */
+export function EmberPanel() {
+  const { value } = useVintage()
+  return <div className="vt-grid-layout vt-grid-layout--synth">
+    <Section eyebrow="ENGINE" title="엔진" className="vt-span-2">
+      <Segmented id="engine"/>
+      <ParamKnob id="tone"/><ParamKnob id="dynamics"/><ParamKnob id="tune"/>
+    </Section>
+    <Section eyebrow="TINE" title="타인">
+      <ParamKnob id="bark"/><ParamKnob id="bell"/><ParamKnob id="voicing"/><ParamKnob id="hammer"/><ParamKnob id="tonebar"/>
+    </Section>
+    <Section eyebrow="FM" title="FM">
+      <ParamKnob id="fmRatio"/><ParamKnob id="fmIndex"/>
+    </Section>
+    <Section eyebrow="POLY" title="폴리" className="vt-span-2">
+      <ParamKnob id="shape"/><ParamKnob id="cutoff"/><ParamKnob id="resonance"/><ParamKnob id="envAmount"/><ParamKnob id="detune"/>
+    </Section>
+    <Section eyebrow="ENVELOPE" title="엔벨로프" className="vt-span-2"
+      graph={<AdsrGraph attack={value('attack')} decay={Math.min(value('decay'), 4)} sustain={value('sustain')} release={value('release')} gate={false}/>}>
+      <ParamKnob id="attack"/><ParamKnob id="decay"/><ParamKnob id="sustain"/><ParamKnob id="release"/>
+    </Section>
+    <Section eyebrow="PHASER" title="페이저" className="vt-span-2" graph={<PhaserSweep manual={value('phManual')} depth={value('phDepth')} rate={value('phRate')} spread={value('phSpread')}/>}>
+      <ParamKnob id="phMix"/><ParamKnob id="phRate"/><ParamKnob id="phDepth"/><ParamKnob id="phManual"/><ParamKnob id="phFeedback"/><ParamKnob id="phSpread"/>
+    </Section>
+    <Section eyebrow="MODULATION" title="모듈레이션">
+      <Segmented id="chorus" variant="hardware"/>
+      <ParamKnob id="chorusMix"/><ParamKnob id="tremRate"/><ParamKnob id="tremDepth"/>
+    </Section>
+    <Section eyebrow="AMP" title="앰프" className="vt-amp">
+      <ParamKnob id="drive" size={46}/><ParamKnob id="level" size={46}/>
     </Section>
   </div>
 }

@@ -1,4 +1,4 @@
-// 옥구슬 EP / 한밤 106 through the C ABI and the engine (docs/RUST.md "빈티지 악기").
+// 옥구슬 EP / 한밤 106 / 엠버 RB706 through the C ABI and the engine (docs/RUST.md "빈티지 악기").
 //
 // 1. Parity: the scripted scene of rust/garak-dsp/src/instruments/mod.rs (parity_scene) rendered
 //    through garak-ffi must hash to the checksums in parity.golden, the file garak-dsp's own test
@@ -86,9 +86,12 @@ std::vector<double> sceneParams(std::uint32_t kind) {
   const std::map<std::string, double> ep{{"bark", .8}, {"tremDepth", .6}, {"autopan", .7}, {"drive", .4}, {"tremRate", 5.5}};
   const std::map<std::string, double> poly{{"pulse", .6}, {"noise", .1}, {"resonance", .6}, {"chorus", 3}, {"glide", .05},
                                            {"voices", 4}, {"lfoFilter", .2}, {"vibrato", .3}, {"lfoDelay", .2}};
+  const std::map<std::string, double> ember{{"bark", .55}, {"phFeedback", .75}, {"phSpread", 120}, {"tremDepth", .35},
+                                            {"tremRate", 3}, {"chorus", 1}, {"chorusMix", .3}};
   auto values = defaults(kind);
   const auto names = ids(kind);
-  for (const auto& [id, value] : kind == GARAK_RS_INSTRUMENT_EP ? ep : poly) {
+  const auto& table = kind == GARAK_RS_INSTRUMENT_EP ? ep : kind == GARAK_RS_INSTRUMENT_POLY ? poly : ember;
+  for (const auto& [id, value] : table) {
     const auto found = std::find(names.begin(), names.end(), id);
     check(found != names.end(), "scene parameter " + id);
     if (found != names.end()) values[static_cast<std::size_t>(found - names.begin())] = value;
@@ -136,7 +139,7 @@ std::map<std::string, std::uint64_t> golden() {
 void parity() {
   const auto expected = golden();
   check(expected.size() == GARAK_RS_INSTRUMENT_COUNT, "parity.golden lists every instrument");
-  const char* names[] = {"okgu-ep", "hanbam-106"};
+  const char* names[] = {"okgu-ep", "hanbam-106", "ember-rb706"};
   for (std::uint32_t kind = 0; kind < GARAK_RS_INSTRUMENT_COUNT; ++kind) {
     check(garak_rs_instrument_kind(names[kind], std::strlen(names[kind])) == static_cast<int>(kind), "kind id");
     const auto a = renderScene(kind, 128), b = renderScene(kind, 97);
@@ -149,13 +152,18 @@ void parity() {
 
 // --- CPU budget --------------------------------------------------------------------------------
 void cpu() {
-  const char* names[] = {"okgu-ep", "hanbam-106"};
+  const char* names[] = {"okgu-ep", "hanbam-106", "ember-rb706"};
   for (std::uint32_t kind = 0; kind < GARAK_RS_INSTRUMENT_COUNT; ++kind) {
     auto params = defaults(kind);
     if (kind == GARAK_RS_INSTRUMENT_POLY) {
       const auto names2 = ids(kind);
       // Worst case: every oscillator, 8 voices, resonant filter, chorus I+II.
       for (const auto& [id, value] : std::map<std::string, double>{{"voices", 8}, {"pulse", 1}, {"sub", 1}, {"noise", .2}, {"resonance", .7}, {"chorus", 3}, {"sustain", 1}})
+        params[static_cast<std::size_t>(std::find(names2.begin(), names2.end(), id) - names2.begin())] = value;
+    } else if (kind == GARAK_RS_INSTRUMENT_EMBER) {
+      const auto names2 = ids(kind);
+      // Worst case: subtractive, resonant filter, chorus I+II, full phaser, long sustain.
+      for (const auto& [id, value] : std::map<std::string, double>{{"engine", 2}, {"sustain", 1}, {"decay", 8}, {"shape", .5}, {"cutoff", 3000}, {"resonance", .85}, {"chorus", 3}, {"chorusMix", 1}, {"phMix", 1}, {"phFeedback", .8}, {"detune", 1}})
         params[static_cast<std::size_t>(std::find(names2.begin(), names2.end(), id) - names2.begin())] = value;
     } else {
       const auto names2 = ids(kind);
@@ -223,7 +231,7 @@ ProjectTimeline project(const std::string& instrument, Parameters params = {}) {
 }
 
 void engine() {
-  for (const char* id : {"okgu-ep", "hanbam-106"}) {
+  for (const char* id : {"okgu-ep", "hanbam-106", "ember-rb706"}) {
     // Timeline notes; a block size that does not divide anything nicely.
     auto p = project(id, {{"level", 1}});
     p.tracks[0].notes = {{1, 4800, 24000, 96000, 60, .8f}, {2, 4800, 24000, 96000, 64, .7f}};

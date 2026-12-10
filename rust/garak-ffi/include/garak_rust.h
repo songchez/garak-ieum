@@ -194,13 +194,13 @@ double garak_rs_rig_tail(const GarakRsRig* rig);
 int32_t garak_rs_rig_take_state(GarakRsRig* rig, GarakRsRig* previous);
 
 /* ---- Built-in instruments (rust/garak-ffi/src/instruments.rs) -----------------------------------
- * 옥구슬 EP and 한밤 106 (rust/garak-dsp/src/instruments). The same Rust code runs in the browser
+ * 옥구슬 EP, 한밤 106 and Ember-RB706 (rust/garak-dsp/src/instruments). The same Rust code runs in the browser
  * worklet (garak-wasm), with deterministic math, so both engines render identical samples.
  * Lifecycle: allocate garak_rs_instrument_size() bytes aligned to garak_rs_instrument_align(),
  * garak_rs_instrument_init (control thread), then process / set_param / reset / take_state on the
  * audio thread (real-time safe). The state is plain data: free the bytes, no destructor runs. */
-enum GarakRsInstrumentKind { GARAK_RS_INSTRUMENT_EP = 0, GARAK_RS_INSTRUMENT_POLY = 1 };
-#define GARAK_RS_INSTRUMENT_COUNT 2
+enum GarakRsInstrumentKind { GARAK_RS_INSTRUMENT_EP = 0, GARAK_RS_INSTRUMENT_POLY = 1, GARAK_RS_INSTRUMENT_EMBER = 2 };
+#define GARAK_RS_INSTRUMENT_COUNT 3
 
 /* GarakRsInstrumentEvent.kind */
 #define GARAK_RS_EVENT_NOTE_ON 0       /* pitch, value = velocity 0..1, id = host note id or -1 */
@@ -223,7 +223,7 @@ typedef struct GarakRsInstrument GarakRsInstrument; /* opaque */
 
 size_t garak_rs_instrument_size(void);
 size_t garak_rs_instrument_align(void);
-/* Kind of a project instrument id ("okgu-ep", "hanbam-106"), or -1. */
+/* Kind of a project instrument id ("okgu-ep", "hanbam-106", "ember-rb706"), or -1. */
 int32_t garak_rs_instrument_kind(const char* id, size_t len);
 uint32_t garak_rs_instrument_param_count(uint32_t kind);
 size_t garak_rs_instrument_param_id(uint32_t kind, uint32_t index, char* out, size_t capacity);

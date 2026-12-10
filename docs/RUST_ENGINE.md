@@ -273,7 +273,7 @@ wasm32 링크 스택은 256 KiB입니다(`rust/.cargo/config.toml`, 이전 64 Ki
 | 내장 신스 `keys`·`rhodes`·`bass`·`pad`·`pluck` | 벨벳 키, 틴 EP, 모노 베이스, 클라우드 패드, 글라스 플럭 | `engine.cpp` `Synth`/`Voice`/`oscillator`(polyBLEP·삼각 급수), 엔벨로프, 톤 필터 | **지원**: `garak-dsp::instruments::builtin`(같은 식·같은 연산 순서, 128보이스 고정 풀) | 비트 동일 |
 | 내장 드럼 `drums` | 포켓 드럼 | `Synth::Kind::Drums`(스윕 사인, LCG 노이즈 + 하이패스) | **지원** | 비트 동일 |
 | 샘플 악기 / 킷 `builtin-sampled` | 그랜드(Salamander), 콘서트 그랜드(bitKlavier), 리드 EP, 가야금·해금·대금, 스튜디오·808·로파이 킷, 사물놀이 | `SampleSet`, `pickZone`, 루프, 릴리스 존, 초크, 코덱 오프셋 | **지원**: `samples.register`와 같은 JSON으로 등록, PCM은 `put_asset` 저장소 공유 | 비트 동일 |
-| 옥구슬 EP `okgu-ep`, 한밤 106 `hanbam-106` | 빈티지 | `rust_instrument.hpp`(플러그인 이벤트 경로로 Rust 커널 호출) | **지원**: 같은 커널을 엔진이 직접, 이벤트 변환·정렬·리셋 규칙 동일 | 비트 동일 |
+| 옥구슬 EP `okgu-ep`, 한밤 106 `hanbam-106`, 엠버 RB706 `ember-rb706` | 빈티지 | `rust_instrument.hpp`(플러그인 이벤트 경로로 Rust 커널 호출) | **지원**: 같은 커널을 엔진이 직접, 이벤트 변환·정렬·리셋 규칙 동일 | 비트 동일 |
 | IEUM WAVE `native-wavetable` | IEUM WAVE | (0.3.3에서 삭제: `native/devices/wavetable-synth` + `wavetable.cpp`) | **지원, 유일한 구현**: `garak-engine::wave`(같은 상태·같은 연산 순서; 테이블·딜레이선은 제어 스레드에서 할당, 테이블 세트는 사용자 뱅크가 같으면 공유) | 비트 동일 |
 | VST3 악기 | — | `vst3.cpp` | 거부. C++ 유지, 4장 외부 hook | — |
 | 기타 랙 인서트 `guitar-rig` | — | `dsp.cpp` | 거부 | — |

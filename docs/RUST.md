@@ -464,7 +464,9 @@ CI 러너(같은 벤치 3초, 두 번 실행): Windows MSVC 기본 랙 1.44(auto
 
 ## 빈티지 악기: Rust가 유일한 구현
 
-옥구슬 EP(`okgu-ep`)와 한밤 106(`hanbam-106`)은 C++·TS 원본 없이 **처음부터 Rust 한 벌로** 쓴 내장 악기입니다(라이브러리 악기 › 빈티지). 샘플 없이 합성하고, 타사 소스는 쓰지 않았습니다(공개된 DSP 기법만 참고: 모달 합성, 비대칭 픽업 포화, PolyBLEP, ZDF 래더, 2탭 BBD식 코러스). 그래서 `THIRD_PARTY_NOTICES`에 더할 것이 없습니다.
+옥구슬 EP(`okgu-ep`), 한밤 106(`hanbam-106`), 엠버 RB706(`ember-rb706`)은 C++·TS 원본 없이 **처음부터 Rust 한 벌로** 쓴 내장 악기입니다(라이브러리 악기 › 빈티지). 샘플 없이 합성하고, 타사 소스는 쓰지 않았습니다(공개된 DSP 기법만 참고: 모달 합성, 패러데이 픽업의 다항식 근사, 2연산 FM, PolyBLEP, 상태변수 필터, 4단 1차 올패스 페이저, 2탭 BBD식 코러스). 그래서 `THIRD_PARTY_NOTICES`에 더할 것이 없습니다.
+
+엠버 RB706은 파라미터 32개 한도에 맞추려고 종류를 나누지 않고 `engine` 하나로 세 보이스를 고릅니다. 0은 모달 타인(기본 프리셋 Ember Phase EP: 울림 T60 약 22초, 페이저 1.25 Hz, 좌우 약 158°), 1은 2연산 FM, 2는 톱니/펄스 감산입니다. 페이저·트레몰로·코러스는 공통입니다.
 
 | | 옥구슬 EP | 한밤 106 |
 |---|---|---|
@@ -481,6 +483,7 @@ rust/garak-dsp/src/instruments/
   dmath.rs    결정적 수학: sin/cos/exp2/log2/tanh/tan을 + - * / 다항식과 비트 조작으로만
   ep.rs       옥구슬 EP
   poly.rs     한밤 106
+  ember/      엠버 RB706 (타인 · FM · 감산, 공통 페이저/코러스)
   parity.golden  패리티 장면 체크섬(Rust 테스트·C++ 테스트·WASM 테스트가 모두 읽음)
 rust/garak-ffi/src/instruments.rs   garak_rs_instrument_* (호출자 소유 상태, 소멸자 없음)
 src/devices/vintage/                카탈로그(params.ts), 프리셋, 사용자 프리셋, 사용 가능 여부(availability.ts), 편집기 UI

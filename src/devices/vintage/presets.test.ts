@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { HANBAM_106_ID, OKGU_EP_ID, VINTAGE_INSTRUMENT_IDS, VINTAGE_PARAMS } from './params'
+import { EMBER_RB706_ID, HANBAM_106_ID, OKGU_EP_ID, VINTAGE_INSTRUMENT_IDS, VINTAGE_PARAMS } from './params'
 import { matchingPreset, presetParams, VINTAGE_PRESETS } from './presets'
 
 describe('vintage factory presets', () => {
@@ -38,5 +38,7 @@ describe('vintage factory presets', () => {
     expect(matchingPreset(HANBAM_106_ID, { ...presetParams(HANBAM_106_ID, bass), cutoff: 420 + 1e-9 })?.id).toBe('bass')
     // All defaults is not one of the factory sounds.
     expect(matchingPreset(OKGU_EP_ID, {})).toBeUndefined()
+    // Ember's catalog defaults are the Ember Phase EP preset.
+    expect(matchingPreset(EMBER_RB706_ID, {})?.id).toBe('phase-ep')
   })
 })

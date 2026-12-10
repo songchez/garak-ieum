@@ -2,10 +2,10 @@ import { useEffect, useId, useRef, useState } from 'react'
 import type { CSSProperties, KeyboardEvent } from 'react'
 import { createPortal } from 'react-dom'
 import { Icon } from '../../../components/Icon'
-import { OKGU_EP_ID, VINTAGE_PARAMS, type VintageInstrumentId } from '../params'
+import { EMBER_RB706_ID, HANBAM_106_ID, OKGU_EP_ID, VINTAGE_PARAMS, type VintageInstrumentId } from '../params'
 import type { VintageUserPreset } from '../userPresets'
 import { VintageControls } from './controls'
-import { Hanbam106Panel, OkguEpPanel } from './panels'
+import { EmberPanel, Hanbam106Panel, OkguEpPanel } from './panels'
 import { PresetBar } from './PresetBar'
 import { VINTAGE_NAMES } from './presetActions'
 import './VintageEditor.css'
@@ -28,8 +28,9 @@ export interface VintageEditorProps {
   userPresets?: readonly VintageUserPreset[]
 }
 
-const SUBTITLE: Record<VintageInstrumentId, string> = { [OKGU_EP_ID]: 'TINE ELECTRIC PIANO', 'hanbam-106': 'POLYPHONIC SYNTHESIZER' }
-const ACCENT: Record<VintageInstrumentId, string> = { [OKGU_EP_ID]: '#7fb4e6', 'hanbam-106': '#c48ad9' }
+const SUBTITLE: Record<VintageInstrumentId, string> = { [OKGU_EP_ID]: 'TINE ELECTRIC PIANO', [HANBAM_106_ID]: 'POLYPHONIC SYNTHESIZER', [EMBER_RB706_ID]: 'PHASE KEYS' }
+const ACCENT: Record<VintageInstrumentId, string> = { [OKGU_EP_ID]: '#7fb4e6', [HANBAM_106_ID]: '#c48ad9', [EMBER_RB706_ID]: '#e0a06a' }
+const ICON: Record<VintageInstrumentId, string> = { [OKGU_EP_ID]: 'keys', [HANBAM_106_ID]: 'synth', [EMBER_RB706_ID]: 'keys' }
 const FOCUSABLE = 'button:not(:disabled),input:not(:disabled),select:not(:disabled),[tabindex]:not([tabindex="-1"])'
 
 /** The editor content (no portal / focus handling), rendered by VintageEditor and by tests. */
@@ -39,7 +40,7 @@ export function VintageEditorPanel({ instrument, trackName, params, color, onPar
   return <VintageControls.Provider value={{ defs: VINTAGE_PARAMS[instrument], params, onParam, color: color ?? accent }}>
     <header className="vt-header">
       <div className="vt-brand">
-        <span className="vt-brand-mark" aria-hidden="true"><Icon name={instrument === OKGU_EP_ID ? 'keys' : 'synth'} size={20}/></span>
+        <span className="vt-brand-mark" aria-hidden="true"><Icon name={ICON[instrument]} size={20}/></span>
         <div><h2 id={titleId}>{name}</h2><span>{SUBTITLE[instrument]}{trackName ? <> <i>·</i> {trackName}</> : null}</span></div>
       </div>
       <PresetBar instrument={instrument} params={params} onParams={onParams} onAnnounce={onAnnounce} userPresets={userPresets}/>
@@ -49,7 +50,7 @@ export function VintageEditorPanel({ instrument, trackName, params, color, onPar
       </div>
     </header>
     {unavailableReason && <p className="vt-status" role="status"><Icon name="info" size={14}/><span>{unavailableReason}</span></p>}
-    <div className="vt-body">{instrument === OKGU_EP_ID ? <OkguEpPanel/> : <Hanbam106Panel/>}</div>
+    <div className="vt-body">{instrument === OKGU_EP_ID ? <OkguEpPanel/> : instrument === HANBAM_106_ID ? <Hanbam106Panel/> : <EmberPanel/>}</div>
     <footer className="vt-footer"><span>드래그·휠 조절 <i>·</i> Shift 미세 조절 <i>·</i> 더블 클릭 기본값 <i>·</i> 우클릭 오토메이션</span><span>그래프는 원리를 보여 주는 그림이며 실시간 측정값이 아닙니다.</span></footer>
     <div className="vt-sr-only" role="status" aria-live="polite">{announce}</div>
   </VintageControls.Provider>

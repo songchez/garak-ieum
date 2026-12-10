@@ -4,6 +4,8 @@
 //!   asymmetric pickup, hammer and damper noises, tremolo / auto-pan, stage-amp drive).
 //! - [`poly`]: 한밤 106, a one-oscillator-per-voice polysynth (saw / PWM pulse / sub / noise, HPF,
 //!   resonant 4-pole ladder, ADSR + LFO, env or gate VCA, the classic two-tap stereo chorus).
+//! - [`ember`]: Ember-RB706, a modal tine, a 2-op FM voice and a subtractive voice behind one
+//!   phaser / tremolo / chorus chain (Ember Phase EP and the other synthesis presets).
 //!
 //! Unlike the effect kernels these have no C++ / TypeScript twin: the C++ host reaches them through
 //! garak-ffi (`garak_rs_instrument_*`) and the browser through the engine (garak-engine-wasm).
@@ -16,6 +18,7 @@
 pub mod builtin;
 pub mod dmath;
 use dmath::clampf;
+pub mod ember;
 pub mod ep;
 pub mod poly;
 
@@ -29,15 +32,18 @@ pub enum InstrumentKind {
     Ep = 0,
     /// 한밤 106 (project instrument id `hanbam-106`).
     Poly = 1,
+    /// Ember-RB706 (project instrument id `ember-rb706`).
+    Ember = 2,
 }
 
 impl InstrumentKind {
-    pub const ALL: [InstrumentKind; 2] = [Self::Ep, Self::Poly];
+    pub const ALL: [InstrumentKind; 3] = [Self::Ep, Self::Poly, Self::Ember];
 
     pub fn from_u32(v: u32) -> Option<Self> {
         match v {
             0 => Some(Self::Ep),
             1 => Some(Self::Poly),
+            2 => Some(Self::Ember),
             _ => None,
         }
     }
@@ -47,6 +53,7 @@ impl InstrumentKind {
         match self {
             Self::Ep => "okgu-ep",
             Self::Poly => "hanbam-106",
+            Self::Ember => "ember-rb706",
         }
     }
 
@@ -59,6 +66,7 @@ impl InstrumentKind {
         match self {
             Self::Ep => ep::PARAMS,
             Self::Poly => poly::PARAMS,
+            Self::Ember => ember::PARAMS,
         }
     }
 
@@ -203,6 +211,7 @@ pub(crate) fn sanitize(def: &ParamDef, value: f64) -> f64 {
 enum Engine {
     Ep(ep::Ep),
     Poly(poly::Poly),
+    Ember(ember::Ember),
 }
 
 /// One instrument instance (a track's source): fixed size, no heap.
@@ -229,6 +238,7 @@ impl Instrument {
         let engine = match kind {
             InstrumentKind::Ep => Engine::Ep(ep::Ep::new(sample_rate, &params)),
             InstrumentKind::Poly => Engine::Poly(poly::Poly::new(sample_rate, &params)),
+            InstrumentKind::Ember => Engine::Ember(ember::Ember::new(sample_rate, &params)),
         };
         Self { kind, sample_rate, params, engine }
     }
@@ -255,6 +265,7 @@ impl Instrument {
         match &mut self.engine {
             Engine::Ep(e) => e.set_param(index, v),
             Engine::Poly(p) => p.set_param(index, v),
+            Engine::Ember(e) => e.set_param(index, v),
         }
     }
 
@@ -288,6 +299,7 @@ impl Instrument {
         match &mut self.engine {
             Engine::Ep(e) => e.reset(),
             Engine::Poly(p) => p.reset(),
+            Engine::Ember(e) => e.reset(),
         }
     }
 
@@ -296,6 +308,7 @@ impl Instrument {
         match &self.engine {
             Engine::Ep(e) => e.active_voices(),
             Engine::Poly(p) => p.active_voices(),
+            Engine::Ember(e) => e.active_voices(),
         }
     }
 
@@ -304,6 +317,7 @@ impl Instrument {
         match &self.engine {
             Engine::Ep(e) => e.tail_seconds(),
             Engine::Poly(p) => p.tail_seconds(),
+            Engine::Ember(e) => e.tail_seconds(),
         }
     }
 
@@ -314,6 +328,7 @@ impl Instrument {
             _ => match &mut self.engine {
                 Engine::Ep(x) => x.handle(e),
                 Engine::Poly(x) => x.handle(e),
+                Engine::Ember(x) => x.handle(e),
             },
         }
     }
@@ -338,6 +353,7 @@ impl Instrument {
                 match &mut self.engine {
                     Engine::Ep(x) => x.render(l, r),
                     Engine::Poly(x) => x.render(l, r),
+                    Engine::Ember(x) => x.render(l, r),
                 }
             }
             pos = end;
@@ -446,6 +462,15 @@ pub(crate) mod parity_scene {
                 ("lfoFilter", 0.2),
                 ("vibrato", 0.3),
                 ("lfoDelay", 0.2),
+            ],
+            InstrumentKind::Ember => &[
+                ("bark", 0.55),
+                ("phFeedback", 0.75),
+                ("phSpread", 120.0),
+                ("tremDepth", 0.35),
+                ("tremRate", 3.0),
+                ("chorus", 1.0),
+                ("chorusMix", 0.3),
             ],
         }
     }

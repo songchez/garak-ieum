@@ -1,7 +1,7 @@
 import { INSTRUMENT_PARAMS, SAMPLED_KIT_PARAMS, SAMPLED_PARAMS, SAMPLED_PIANO_PARAMS, type ParamDef, type SynthId } from './devices'
 import type { SampleAttribution } from './types'
 import { WAVETABLE_DEFINITION } from '../devices/wavetable-synth/definition'
-import { HANBAM_106_DEFINITION, OKGU_EP_DEFINITION } from '../devices/vintage/definition'
+import { EMBER_RB706_DEFINITION, HANBAM_106_DEFINITION, OKGU_EP_DEFINITION } from '../devices/vintage/definition'
 
 /** native: IEUM WAVE (native host only); vintage: the Rust instrument core (native engine or garak-engine.wasm). */
 export type InstrumentKind = 'synth' | 'sampled' | 'native' | 'vintage'
@@ -69,6 +69,7 @@ export const INSTRUMENTS: readonly InstrumentDef[] = [
   synth('pluck', 'Glass Pluck', '글라스 플럭', 'PLUCK SYNTH', 'synth', 'note', '#d98a9f', '반짝이는 짧은 플럭 사운드'),
   OKGU_EP_DEFINITION,
   HANBAM_106_DEFINITION,
+  EMBER_RB706_DEFINITION,
   sampled('grand', 'salamander', 'Grand Piano', '그랜드 피아노', 'SAMPLED GRAND', 'piano', false, '#d9b45a', '네 단계 세기로 녹음한 밝고 또렷한 그랜드'),
   sampled('concert-grand', 'bitklavier', 'Concert Grand', '콘서트 그랜드', 'SAMPLED CONCERT GRAND', 'piano', false, '#c79a4b', '공연장에서 녹음한 깊고 풍성한 콘서트 그랜드'),
   sampled('wurlitzer', 'wurlitzer', 'Reed EP', '리드 EP', 'SAMPLED EP', 'keys', false, '#6f9fd0', '따뜻하게 일그러지는 빈티지 전기 피아노'),

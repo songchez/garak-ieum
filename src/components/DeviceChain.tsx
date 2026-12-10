@@ -15,7 +15,7 @@ import { MiniMeter } from './Timeline'
 import { InstrumentOptions } from './InstrumentOptions'
 import { combineWavetablePatch, type WavetablePatch } from '../devices/wavetable-synth/model'
 import { instrumentUnavailableReason } from '../audio/instrumentSupport'
-import { isVintageInstrument, OKGU_EP_ID } from '../devices/vintage/params'
+import { EMBER_RB706_ID, isVintageInstrument, OKGU_EP_ID } from '../devices/vintage/params'
 import { loadUserPresets } from '../devices/vintage/userPresets'
 import { currentPreset, VINTAGE_NAMES } from '../devices/vintage/ui/presetActions'
 import { useInstrumentAvailability } from './useInstrumentAvailability'
@@ -32,7 +32,7 @@ const GuitarRigSummary = lazy(() => import('./GuitarRig').then(module => ({ defa
 const WavetableSynth = lazy(() => import('../devices/wavetable-synth/WavetableSynth').then(module => ({ default: module.WavetableSynth })))
 const VintageEditor = lazy(() => import('../devices/vintage/ui/VintageEditor').then(module => ({ default: module.VintageEditor })))
 /** The vintage source card keeps a compact subset; the rest lives in the editor overlay. */
-const VINTAGE_CARD_PARAMS:Record<string,readonly string[]>={[OKGU_EP_ID]:['tone','bark','bell','tremDepth','drive','level'],'hanbam-106':['cutoff','resonance','envAmount','attack','release','level']}
+const VINTAGE_CARD_PARAMS:Record<string,readonly string[]>={[OKGU_EP_ID]:['tone','bark','bell','tremDepth','drive','level'],'hanbam-106':['cutoff','resonance','envAmount','attack','release','level'],[EMBER_RB706_ID]:['tone','phMix','phRate','cutoff','attack','level']}
 
 const VOLUME:ParamDef={id:'volume',label:'볼륨',min:0,max:1.5,default:.7,unit:'gain'}
 const PAN:ParamDef={id:'pan',label:'팬',min:-1,max:1,default:0,unit:'pan'}

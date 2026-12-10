@@ -46,7 +46,7 @@ pub extern "C" fn garak_rs_instrument_align() -> usize {
     align_of::<Instrument>()
 }
 
-/// Kind of a project instrument id ("okgu-ep", "hanbam-106"), or -1.
+/// Kind of a project instrument id ("okgu-ep", "hanbam-106", "ember-rb706"), or -1.
 ///
 /// # Safety
 /// `id` is null or valid for `len` bytes.

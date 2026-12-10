@@ -34,7 +34,7 @@ try {
     }
     const results = {}
     let available = false
-    for (const instrument of ['okgu-ep', 'hanbam-106']) {
+    for (const instrument of ['okgu-ep', 'hanbam-106', 'ember-rb706']) {
       const project = createEmptyProject(), track = createTrack('instrument', instrument)
       project.bpm = 120; project.lengthBeats = 4; project.loop = { enabled: false, startBeat: 0, endBeat: 4 }
       const notes = [48, 55, 60, 64, 67].map((pitch, index) => ({ id: `n${index}`, pitch, start: index * 0.25, duration: 2, velocity: 0.8 }))

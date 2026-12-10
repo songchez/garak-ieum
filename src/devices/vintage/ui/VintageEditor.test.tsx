@@ -1,6 +1,6 @@
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it, vi } from 'vitest'
-import { HANBAM_106_ID, OKGU_EP_ID, VINTAGE_PARAMS, type VintageInstrumentId } from '../params'
+import { EMBER_RB706_ID, HANBAM_106_ID, OKGU_EP_ID, VINTAGE_PARAMS, type VintageInstrumentId } from '../params'
 import { presetParams, VINTAGE_PRESETS } from '../presets'
 import type { VintageUserPreset } from '../userPresets'
 import { pickupTransfer } from './curves'
@@ -75,6 +75,18 @@ describe('vintage editor panel', () => {
     expect(markup).toContain('픽업 전달 곡선')
     expect(markup).not.toContain('role="radiogroup"')
     expect(render(OKGU_EP_ID, { tone: 0.77 })).toContain(`aria-label="옥구슬 EP 프리셋: ${CUSTOM_PRESET_NAME}"`)
+  })
+
+  it('renders Ember-RB706 with the Phase EP preset and its engine switch', () => {
+    const preset = VINTAGE_PRESETS[EMBER_RB706_ID][0]
+    const markup = render(EMBER_RB706_ID, presetParams(EMBER_RB706_ID, preset))
+    expect(markup).toContain('엠버 RB706</h2>')
+    expect(markup).toContain('PHASE KEYS')
+    expect(markup).toContain(`aria-label="엠버 RB706 프리셋: ${preset.name}"`)
+    expect(markup).toContain('role="radiogroup" aria-label="엔진"')
+    expect(markup).toContain('role="radiogroup" aria-label="코러스"')
+    expect(markup).toContain('aria-label="페이저 속도"')
+    expect(markup).toContain('페이저 중심')
   })
 
   it('shows the unavailable reason as a non-blocking status line', () => {
