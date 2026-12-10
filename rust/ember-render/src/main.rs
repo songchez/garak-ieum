@@ -13,7 +13,7 @@
 
 use std::env;
 use std::fs::File;
-use std::io::{self, Read, Write};
+use std::io::{self, BufWriter, Read, Write};
 use std::path::Path;
 use std::process::ExitCode;
 
@@ -24,6 +24,29 @@ struct Note {
     velocity: f32,
     start: f64,
     duration: f64,
+}
+
+/// One timed event. Controllers (including CC64 sustain) share the timeline with notes.
+struct ScoreEvent {
+    time: f64,
+    kind: ScoreKind,
+}
+
+enum ScoreKind {
+    On {
+        pitch: u32,
+        velocity: f32,
+        id: i32,
+    },
+    Off {
+        pitch: u32,
+        id: i32,
+    },
+    /// `value` is already 0..1, the scale `Instrument` expects.
+    Control {
+        cc: u32,
+        value: f32,
+    },
 }
 
 struct Preset {
@@ -295,7 +318,7 @@ fn run(args: Vec<String>) -> Result<(), String> {
             println!("  {:<14} {}", preset.id, preset.name);
         }
         println!(
-            "ember-render --preset <id> --out <file.wav> [--sr 44100] [--block 128] [--seconds 4] [--notes pitch:vel:start:dur,...] [--midi file.mid] [--set id=value]"
+            "ember-render --preset <id> --out <file.wav> [--sr 44100] [--block 128] [--seconds 4] [--notes pitch:vel:start:dur,...] [--midi file.mid] [--set id=value] [--raw]"
         );
         return Ok(());
     }
@@ -310,21 +333,25 @@ fn run(args: Vec<String>) -> Result<(), String> {
     if block == 0 {
         return Err("block must be > 0".into());
     }
-    let mut notes = if let Some(text) = flag(&args, "--notes")? {
-        parse_notes(&text)?
+    let mut score = if let Some(text) = flag(&args, "--notes")? {
+        notes_to_events(&parse_notes(&text)?)
     } else if let Some(path) = flag(&args, "--midi")? {
         parse_midi(Path::new(&path))?
     } else {
-        preset
-            .phrase
-            .iter()
-            .map(|(p, v, s, d)| Note { pitch: *p, velocity: *v, start: *s, duration: *d })
-            .collect()
+        notes_to_events(
+            &preset
+                .phrase
+                .iter()
+                .map(|(p, v, s, d)| Note { pitch: *p, velocity: *v, start: *s, duration: *d })
+                .collect::<Vec<_>>(),
+        )
     };
+    score.sort_by(|a, b| a.time.total_cmp(&b.time));
+    let end = score.iter().map(|e| e.time).fold(1.0, f64::max);
     let seconds = flag(&args, "--seconds")?
         .map(|s| s.parse::<f64>().map_err(|_| "bad --seconds".to_string()))
         .transpose()?
-        .unwrap_or_else(|| notes.iter().map(|n| n.start + n.duration).fold(1.0, f64::max) + 1.2);
+        .unwrap_or(end + 1.2);
     let mut inst = Instrument::new(InstrumentKind::Ember, sr);
     apply_preset(&mut inst, preset)?;
     for set in flags(&args, "--set") {
@@ -332,11 +359,15 @@ fn run(args: Vec<String>) -> Result<(), String> {
         let value: f64 = value.parse().map_err(|_| format!("bad value in --set {set}"))?;
         set_named(&mut inst, id, value)?;
     }
-    notes.sort_by(|a, b| a.start.partial_cmp(&b.start).unwrap_or(std::cmp::Ordering::Equal));
-    let (left, right) = render(&mut inst, sr, seconds, block, &notes);
+    let (mut left, mut right) = render(&mut inst, sr, seconds, block, &score);
+    let raw_peak = peak_of(&left, &right);
+    let gain = if args.iter().any(|a| a == "--raw") { 1.0 } else { normalize(&mut left, &mut right, 0.89) };
     write_wav(Path::new(&out), sr as u32, &left, &right).map_err(|err| err.to_string())?;
-    let peak = left.iter().chain(&right).map(|s| s.abs()).fold(0.0f32, f32::max);
-    println!("{out}  {:.2}s  {sr:.0} Hz  peak {peak:.3}  {}", seconds, preset.name);
+    let out_peak = peak_of(&left, &right);
+    println!(
+        "{out}  {seconds:.2}s  {sr:.0} Hz  raw {raw_peak:.3}  gain {gain:.2}  peak {out_peak:.3}  {}",
+        preset.name
+    );
     Ok(())
 }
 
@@ -401,21 +432,48 @@ fn parse_notes(text: &str) -> Result<Vec<Note>, String> {
     Ok(notes)
 }
 
+fn notes_to_events(notes: &[Note]) -> Vec<ScoreEvent> {
+    let mut score = Vec::with_capacity(notes.len() * 2);
+    for (i, note) in notes.iter().enumerate() {
+        let id = i as i32;
+        score.push(ScoreEvent {
+            time: note.start,
+            kind: ScoreKind::On { pitch: note.pitch, velocity: note.velocity, id },
+        });
+        score.push(ScoreEvent {
+            time: note.start + note.duration,
+            kind: ScoreKind::Off { pitch: note.pitch, id },
+        });
+    }
+    score
+}
+
 fn render(
     inst: &mut Instrument,
     sr: f64,
     seconds: f64,
     block: usize,
-    notes: &[Note],
+    score: &[ScoreEvent],
 ) -> (Vec<f32>, Vec<f32>) {
     let frames = (seconds * sr).max(1.0) as usize;
-    let mut events = Vec::new();
-    for (i, note) in notes.iter().enumerate() {
-        let on = (note.start * sr).max(0.0) as u64;
-        let off = ((note.start + note.duration) * sr).max(note.start * sr) as u64;
-        events.push((on, note_on(note.pitch, note.velocity, i as i32)));
-        events.push((off, note_off(note.pitch, i as i32)));
-    }
+    let mut events: Vec<(u64, InstrumentEvent)> = score
+        .iter()
+        .map(|e| {
+            let frame = (e.time * sr).max(0.0) as u64;
+            let ev = match e.kind {
+                ScoreKind::On { pitch, velocity, id } => {
+                    InstrumentEvent { offset: 0, kind: event::NOTE_ON, id, pitch, value: velocity, param: 0 }
+                }
+                ScoreKind::Off { pitch, id } => {
+                    InstrumentEvent { offset: 0, kind: event::NOTE_OFF, id, pitch, value: 0.0, param: 0 }
+                }
+                ScoreKind::Control { cc, value } => {
+                    InstrumentEvent { offset: 0, kind: event::CONTROLLER, id: -1, pitch: 0, value, param: cc }
+                }
+            };
+            (frame, ev)
+        })
+        .collect();
     events.sort_by_key(|(frame, _)| *frame);
     let (mut left, mut right) = (vec![0.0f32; frames], vec![0.0f32; frames]);
     let mut at = 0usize;
@@ -434,12 +492,21 @@ fn render(
     (left, right)
 }
 
-fn note_on(pitch: u32, velocity: f32, id: i32) -> InstrumentEvent {
-    InstrumentEvent { offset: 0, kind: event::NOTE_ON, id, pitch, value: velocity, param: 0 }
+fn peak_of(left: &[f32], right: &[f32]) -> f32 {
+    left.iter().chain(right).map(|s| s.abs()).fold(0.0f32, f32::max)
 }
 
-fn note_off(pitch: u32, id: i32) -> InstrumentEvent {
-    InstrumentEvent { offset: 0, kind: event::NOTE_OFF, id, pitch, value: 0.0, param: 0 }
+/// Scales both channels so the peak is `target` (about −1 dBFS at 0.89). Silent input is left alone.
+fn normalize(left: &mut [f32], right: &mut [f32], target: f32) -> f32 {
+    let peak = peak_of(left, right);
+    if peak < 1.0e-8 || !peak.is_finite() {
+        return 1.0;
+    }
+    let gain = target / peak;
+    for sample in left.iter_mut().chain(right.iter_mut()) {
+        *sample *= gain;
+    }
+    gain
 }
 
 fn write_wav(path: &Path, sample_rate: u32, left: &[f32], right: &[f32]) -> io::Result<()> {
@@ -449,7 +516,7 @@ fn write_wav(path: &Path, sample_rate: u32, left: &[f32], right: &[f32]) -> io::
         std::fs::create_dir_all(parent)?;
     }
     let frames = left.len().min(right.len());
-    let mut file = File::create(path)?;
+    let mut file = BufWriter::new(File::create(path)?);
     let data_bytes = (frames as u32).saturating_mul(4);
     let mut header = Vec::with_capacity(44);
     header.extend_from_slice(b"RIFF");
@@ -472,13 +539,18 @@ fn write_wav(path: &Path, sample_rate: u32, left: &[f32], right: &[f32]) -> io::
             file.write_all(&pcm.to_le_bytes())?;
         }
     }
+    file.flush()?;
     Ok(())
 }
 
-fn parse_midi(path: &Path) -> Result<Vec<Note>, String> {
+fn parse_midi(path: &Path) -> Result<Vec<ScoreEvent>, String> {
     let mut bytes = Vec::new();
     File::open(path).and_then(|mut f| f.read_to_end(&mut bytes)).map_err(|e| e.to_string())?;
-    if bytes.len() < 14 || &bytes[..4] != b"MThd" {
+    parse_midi_bytes(&bytes)
+}
+
+fn parse_midi_bytes(bytes: &[u8]) -> Result<Vec<ScoreEvent>, String> {
+    if bytes.len() < 14 || bytes.get(..4) != Some(b"MThd") {
         return Err("not a standard MIDI file".into());
     }
     let division = u16::from_be_bytes([bytes[12], bytes[13]]) as u32;
@@ -487,8 +559,8 @@ fn parse_midi(path: &Path) -> Result<Vec<Note>, String> {
     }
     let mut pos = 14usize;
     let mut tempo = 500_000u32;
-    let mut ons: Vec<(u32, f64)> = Vec::new();
-    let mut notes = Vec::new();
+    let mut score = Vec::new();
+    let mut next_id = 1i32;
     while pos + 8 <= bytes.len() {
         if bytes.get(pos..pos + 4) != Some(b"MTrk") {
             break;
@@ -497,10 +569,12 @@ fn parse_midi(path: &Path) -> Result<Vec<Note>, String> {
             u32::from_be_bytes([bytes[pos + 4], bytes[pos + 5], bytes[pos + 6], bytes[pos + 7]]) as usize;
         pos += 8;
         let end = pos + len;
+        // Open notes stay on this track, so a bass note-off cannot steal a treble note.
+        let mut open: Vec<(u32, i32)> = Vec::new();
         let mut running = 0u8;
         let mut track_tick = 0u64;
         while pos < end && pos < bytes.len() {
-            let (delta, next) = vlq(&bytes, pos)?;
+            let (delta, next) = vlq(bytes, pos)?;
             pos = next;
             track_tick += delta as u64;
             let status = if bytes.get(pos).copied().unwrap_or(0) & 0x80 != 0 {
@@ -516,7 +590,7 @@ fn parse_midi(path: &Path) -> Result<Vec<Note>, String> {
             if status == 0xFF {
                 let meta = bytes.get(pos).copied().unwrap_or(0);
                 pos += 1;
-                let (n, next) = vlq(&bytes, pos)?;
+                let (n, next) = vlq(bytes, pos)?;
                 pos = next + n as usize;
                 if meta == 0x51 && n == 3 && pos >= 3 {
                     let b = &bytes[pos - 3..pos];
@@ -525,7 +599,7 @@ fn parse_midi(path: &Path) -> Result<Vec<Note>, String> {
                 continue;
             }
             if status == 0xF0 || status == 0xF7 {
-                let (n, next) = vlq(&bytes, pos)?;
+                let (n, next) = vlq(bytes, pos)?;
                 pos = next + n as usize;
                 continue;
             }
@@ -539,27 +613,34 @@ fn parse_midi(path: &Path) -> Result<Vec<Note>, String> {
             let d1 = bytes[pos];
             let d2 = if needed == 2 { bytes[pos + 1] } else { 0 };
             pos += needed;
-            if status & 0xF0 == 0x90 && d2 > 0 {
-                ons.push((d1 as u32, seconds(track_tick, division, tempo)));
-            } else if (status & 0xF0 == 0x80 || (status & 0xF0 == 0x90 && d2 == 0))
-                && let Some(i) = ons.iter().rposition(|(p, _)| *p == d1 as u32)
-            {
-                let (_, start) = ons.remove(i);
-                let end_s = seconds(track_tick, division, tempo);
-                notes.push(Note {
-                    pitch: d1 as u32,
-                    velocity: 0.8,
-                    start,
-                    duration: (end_s - start).max(0.02),
+            let time = seconds(track_tick, division, tempo);
+            if status & 0xF0 == 0xB0 {
+                // CC7/11/64 (and the rest) use the engine's 0..1 controller scale.
+                score.push(ScoreEvent {
+                    time,
+                    kind: ScoreKind::Control { cc: u32::from(d1), value: f32::from(d2) / 127.0 },
                 });
+            } else if status & 0xF0 == 0x90 && d2 > 0 {
+                let id = next_id;
+                next_id += 1;
+                open.push((u32::from(d1), id));
+                score.push(ScoreEvent {
+                    time,
+                    kind: ScoreKind::On { pitch: u32::from(d1), velocity: f32::from(d2) / 127.0, id },
+                });
+            } else if (status & 0xF0 == 0x80 || (status & 0xF0 == 0x90 && d2 == 0))
+                && let Some(i) = open.iter().rposition(|(p, _)| *p == u32::from(d1))
+            {
+                let (_, id) = open.remove(i);
+                score.push(ScoreEvent { time, kind: ScoreKind::Off { pitch: u32::from(d1), id } });
             }
         }
         pos = end;
     }
-    if notes.is_empty() {
+    if !score.iter().any(|e| matches!(e.kind, ScoreKind::On { .. })) {
         return Err("MIDI file has no notes".into());
     }
-    Ok(notes)
+    Ok(score)
 }
 
 fn seconds(tick: u64, division: u32, tempo: u32) -> f64 {
@@ -591,12 +672,13 @@ mod tests {
                 .iter()
                 .map(|(p, v, s, d)| Note { pitch: *p, velocity: *v, start: *s, duration: *d })
                 .collect();
+            let score = notes_to_events(&notes);
             let mut a = Instrument::new(InstrumentKind::Ember, 48_000.0);
             let mut b = Instrument::new(InstrumentKind::Ember, 48_000.0);
             apply_preset(&mut a, preset).unwrap();
             apply_preset(&mut b, preset).unwrap();
-            let (l1, r1) = render(&mut a, 48_000.0, 0.6, 128, &notes);
-            let (l2, r2) = render(&mut b, 48_000.0, 0.6, 97, &notes);
+            let (l1, r1) = render(&mut a, 48_000.0, 0.6, 128, &score);
+            let (l2, r2) = render(&mut b, 48_000.0, 0.6, 97, &score);
             assert_eq!(l1, l2, "{} block split", preset.id);
             assert_eq!(r1, r2, "{} block split", preset.id);
             let peak = l1.iter().chain(&r1).map(|s| s.abs()).fold(0.0f32, f32::max);
@@ -611,5 +693,91 @@ mod tests {
         assert_eq!(notes.len(), 2);
         assert_eq!(notes[1].pitch, 64);
         assert!((notes[0].duration - 1.5).abs() < 1e-9);
+    }
+
+    #[test]
+    fn midi_sustain_and_velocity_round_trip() {
+        // Format 0, 480 tpq, 120 bpm: CC64 down, note 60 vel 100, note off, CC64 up.
+        let midi =
+            tiny_midi(&[(0, 0xB0, 64, 127), (0, 0x90, 60, 100), (480, 0x90, 60, 0), (960, 0xB0, 64, 0)]);
+        let score = parse_midi_bytes(&midi).unwrap();
+        assert!(score.iter().any(|e| matches!(e.kind, ScoreKind::Control { cc: 64, value } if value > 0.99)));
+        assert!(score.iter().any(|e| matches!(
+            e.kind,
+            ScoreKind::On { pitch: 60, velocity, .. } if (velocity - 100.0 / 127.0).abs() < 1e-6
+        )));
+    }
+
+    #[test]
+    fn sustain_pedal_holds_after_the_key_comes_up() {
+        let pedal = [
+            ScoreEvent {
+                time: 0.0,
+                kind: ScoreKind::Control { cc: garak_dsp::instruments::cc::SUSTAIN, value: 1.0 },
+            },
+            ScoreEvent { time: 0.0, kind: ScoreKind::On { pitch: 60, velocity: 0.8, id: 1 } },
+            ScoreEvent { time: 0.25, kind: ScoreKind::Off { pitch: 60, id: 1 } },
+            ScoreEvent {
+                time: 1.2,
+                kind: ScoreKind::Control { cc: garak_dsp::instruments::cc::SUSTAIN, value: 0.0 },
+            },
+        ];
+        let bare = [
+            ScoreEvent { time: 0.0, kind: ScoreKind::On { pitch: 60, velocity: 0.8, id: 1 } },
+            ScoreEvent { time: 0.25, kind: ScoreKind::Off { pitch: 60, id: 1 } },
+        ];
+        let mut held = Instrument::new(InstrumentKind::Ember, 48_000.0);
+        let mut plain = Instrument::new(InstrumentKind::Ember, 48_000.0);
+        let (a, _) = render(&mut held, 48_000.0, 1.5, 128, &pedal);
+        let (b, _) = render(&mut plain, 48_000.0, 1.5, 128, &bare);
+        let rms = |x: &[f32]| -> f64 {
+            let s: f64 = x.iter().map(|v| f64::from(*v) * f64::from(*v)).sum();
+            (s / x.len().max(1) as f64).sqrt()
+        };
+        let late_a = rms(&a[24_000..48_000]);
+        let late_b = rms(&b[24_000..48_000]);
+        assert!(late_a > late_b * 8.0, "pedal {late_a} vs released {late_b}");
+    }
+
+    fn tiny_midi(events: &[(u32, u8, u8, u8)]) -> Vec<u8> {
+        let mut track = Vec::new();
+        let mut last = 0u32;
+        for (tick, status, d1, d2) in events {
+            push_vlq(&mut track, tick - last);
+            last = *tick;
+            track.push(*status);
+            track.push(*d1);
+            if status & 0xF0 != 0xC0 && status & 0xF0 != 0xD0 {
+                track.push(*d2);
+            }
+        }
+        track.extend_from_slice(&[0x00, 0xFF, 0x2F, 0x00]);
+        let mut out = Vec::new();
+        out.extend_from_slice(b"MThd");
+        out.extend_from_slice(&6u32.to_be_bytes());
+        out.extend_from_slice(&0u16.to_be_bytes());
+        out.extend_from_slice(&1u16.to_be_bytes());
+        out.extend_from_slice(&480u16.to_be_bytes());
+        out.extend_from_slice(b"MTrk");
+        out.extend_from_slice(&(track.len() as u32).to_be_bytes());
+        out.extend_from_slice(&track);
+        out
+    }
+
+    fn push_vlq(out: &mut Vec<u8>, mut value: u32) {
+        let mut buf = [0u8; 4];
+        buf[0] = (value & 0x7f) as u8;
+        value >>= 7;
+        let mut i = 1;
+        while value > 0 {
+            buf[i] = (value & 0x7f) as u8;
+            value >>= 7;
+            i += 1;
+        }
+        while i > 1 {
+            i -= 1;
+            out.push(buf[i] | 0x80);
+        }
+        out.push(buf[0]);
     }
 }
