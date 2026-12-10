@@ -4,7 +4,7 @@ import {
 } from '../../core/audioSettings'
 import { defaultInstrumentParams } from '../../core/project'
 import { validateNativePluginState } from '../../core/nativePlugins'
-import { instrumentDef } from '../../core/instruments'
+import { instrumentDef, playbackSampleSet } from '../../core/instruments'
 import { isRouted } from '../../core/trackRouting'
 import { isPluginDevice, type AudioAsset, type AudioEngine, type InputChoice, type InstrumentId, type Project, type RenderOptions, type RenderedAudio, type SampleAttribution, type SampleStatus, type Track, type TransportSnapshot, type VintageBridge } from '../../core/types'
 import { freezeStatus, playbackProject } from '../../core/freeze'
@@ -812,7 +812,7 @@ export class NativeAudioEngine implements AudioEngine {
     const project = playbackProject(source, this.assets)
     for (const track of project.tracks) {
       if (track.kind !== 'instrument' || track.pluginInstrument) continue
-      const setId = instrumentDef(track.instrument).set
+      const setId = playbackSampleSet(instrumentDef(track.instrument))
       if (setId) await this.preloadSamples(setId)
     }
     const metadata = new Map<string, NativePcmAsset>()
@@ -970,13 +970,14 @@ export class NativeAudioEngine implements AudioEngine {
     const track = trackId ? this.project?.tracks.find(item => item.id === trackId) : undefined
     if (trackId && (!track || !track.enabled || track.kind !== 'instrument')) return
     if (!track?.pluginInstrument && !canPlayInstrument(this, track?.instrument ?? instrument)) throw new Error(WAVETABLE_HOST_REQUIRED)
-    if (!track?.pluginInstrument && def.set) await this.preloadSamples(def.set)
+    const previewSet = playbackSampleSet(def)
+    if (!track?.pluginInstrument && previewSet) await this.preloadSamples(previewSet)
     if (generation !== this.generation) return
     await this.request('note.preview', {
       instrumentId: instrument, trackId, pitch: Math.round(clamp(pitch, 0, 127)), velocity: clamp(velocity, 0, 1),
       params: track?.instrumentParams ?? defaultInstrumentParams(instrument),
-      sampleSetId: def.set, isKit: def.isKit, kind: def.kind,
-      source: { kind: def.kind === 'sampled' ? 'builtin-sampled' : 'builtin-synth', instrumentId: instrument, sampleSetId: def.set, isKit: def.isKit, params: track?.instrumentParams ?? defaultInstrumentParams(instrument) },
+      sampleSetId: previewSet, isKit: def.isKit, kind: def.kind,
+      source: { kind: def.kind === 'sampled' ? 'builtin-sampled' : 'builtin-synth', instrumentId: instrument, sampleSetId: previewSet, isKit: def.isKit, params: track?.instrumentParams ?? defaultInstrumentParams(instrument) },
       durationSeconds: instrument === 'pad' || def.kind === 'sampled' ? .65 : .3,
     })
   }

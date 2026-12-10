@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import type { AudioEngine, InputChoice, SampleStatus, Track, TrackInput, TrackInputRoute } from '../core/types'
 import type { ArmState } from '../core/trackActions'
 import type { TrackHeaderConfig } from '../core/trackUi'
-import { instrumentDef } from '../core/instruments'
+import { instrumentDef, playbackSampleSet } from '../core/instruments'
 import { shortcutPlatform } from '../core/input'
 import { Icon } from './Icon'
 import { TrackButtons, type TrackButtonKind, type TrackButtonMods } from './TrackButtons'
@@ -57,7 +57,7 @@ export function TrackHeader(props: TrackHeaderProps) {
   const tier = headerTier(height)
   const [editing, setEditing] = useState(renaming)
   useEffect(() => { if (renaming) setEditing(true) }, [renaming])
-  const set = track.kind === 'instrument' ? instrumentDef(track.instrument).set : undefined
+  const set = track.kind === 'instrument' ? playbackSampleSet(instrumentDef(track.instrument)) : undefined
   const sampleStatus = useSyncExternalStore(engine.subscribeSamples, () => set ? engine.sampleStatus(set) : 'idle', () => 'idle' as const)
   const status = loading ?? sampleStatus
 

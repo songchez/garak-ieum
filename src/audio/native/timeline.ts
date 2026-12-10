@@ -1,6 +1,6 @@
 import { isSampleRate, type SampleRate } from '../../core/audioSettings'
 import { EFFECT_DEFS, type ParamDef } from '../../core/devices'
-import { instrumentDef, isInstrumentId } from '../../core/instruments'
+import { instrumentDef, isInstrumentId, playbackSampleSet } from '../../core/instruments'
 import { quarterNotesPerBar, validateTimeSignature } from '../../core/meter'
 import { meterMapOf } from '../../core/meterMap'
 import { audibleTrackIds, audioWindows, clipOccurrences, isTrackEnabled, loopEnd, playbackControllers, playbackNotes, playbackSustain, type Occurrence } from '../../core/playback'
@@ -250,8 +250,9 @@ function source(track: Track): NativeTrackSource {
     }
   }
   const common = { instrumentId: def.id, isKit: def.isKit, params: parameters(def.params, track.instrumentParams) }
-  if (def.kind === 'sampled' && def.set) return { kind: 'builtin-sampled', ...common, sampleSetId: def.set }
-  if (def.set) return { kind: 'builtin-synth', ...common, sampleSetId: def.set }
+  const sampleSet = playbackSampleSet(def)
+  if (def.kind === 'sampled' && sampleSet) return { kind: 'builtin-sampled', ...common, sampleSetId: sampleSet }
+  if (sampleSet) return { kind: 'builtin-synth', ...common, sampleSetId: sampleSet }
   return { kind: 'builtin-synth', ...common }
 }
 

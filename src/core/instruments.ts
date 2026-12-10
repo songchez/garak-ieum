@@ -103,11 +103,20 @@ export const previewPitch = (def: InstrumentDef): number => def.isKit ? 38 : def
 
 export const SAMPLE_SETS: readonly string[] = [...new Set(INSTRUMENTS.flatMap(def => def.set ? [def.set] : []))]
 
+/** Sample folder a track should load. Ember is a vintage instrument, so `set` stays unset
+ * (only sampled instruments carry one) and the Rhodes bank is named here. */
+export function playbackSampleSet(def: InstrumentDef): string | undefined {
+  if (def.set) return def.set
+  if (def.id === 'ember-rb706') return 'rhodes-mk2'
+  return undefined
+}
+
 /** Static mirror of the manifest attributions, shown in the about dialog before any set loads. */
 export const SAMPLE_CREDITS: readonly (SampleAttribution & { instruments: string })[] = [
   { title: 'Accurate-Salamander Grand Piano V6.2e (Salamander Grand Piano V3)', author: 'Alexander Holm · Chisato Yamauchi (Accurate-Salamander Project)', license: 'CC BY 3.0', url: 'https://www.ir.isas.jaxa.jp/~cyamauch/AccurateSalamander/', instruments: 'Grand Piano' },
   { title: 'The bitKlavier Grand', author: 'Dan Trueman · Andrés Villalta · Matt Wang et al. (Princeton University)', license: 'CC BY 4.0', url: 'https://bitklavier.com/the-bitklavier-grand/', instruments: 'Concert Grand' },
   { title: 'Wurlitzer EP200', author: 'Greg Sullivan', license: 'CC BY 3.0 / 4.0', instruments: 'Reed EP' },
+  { title: 'C_S Fender Rhodes Mark II', author: 'tim.kahn', license: 'CC BY 4.0', url: 'https://freesound.org/people/tim.kahn/packs/3957/', licenseUrl: 'https://creativecommons.org/licenses/by/4.0/', instruments: 'Ember Phase EP · Coastline EP' },
   { title: 'Virtuosity Drums', author: 'Versilian Studios · Karoryfer Samples', license: 'CC0', instruments: 'Studio Kit' },
   { title: 'VCSL (Versilian Community Sample Library)', author: 'Versilian Studios', license: 'CC0', url: 'https://github.com/sgossner/VCSL', instruments: 'Studio Kit · Lo-fi Kit' },
   { title: 'Gogodze Phu Vol II', author: 'Karoryfer Samples', license: 'CC0', instruments: 'Lo-fi Kit' },
