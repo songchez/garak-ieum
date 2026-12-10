@@ -54,7 +54,7 @@ export type NativeTrackSource =
   | { readonly kind: 'audio' }
   | { readonly kind: 'native-wavetable'; readonly instrumentId: 'wavetable'; readonly isKit: false; readonly patch: WavetablePatch }
   | { readonly kind: 'vst3'; readonly plugin: NativePluginInstance; readonly isKit: false }
-  | { readonly kind: 'builtin-synth'; readonly instrumentId: string; readonly isKit: boolean; readonly params: Readonly<Record<string, number>> }
+  | { readonly kind: 'builtin-synth'; readonly instrumentId: string; readonly isKit: boolean; readonly params: Readonly<Record<string, number>>; readonly sampleSetId?: string }
   | { readonly kind: 'builtin-sampled'; readonly instrumentId: string; readonly sampleSetId: string; readonly isKit: boolean; readonly params: Readonly<Record<string, number>> }
 
 export interface NativeBuiltinInsert {
@@ -251,6 +251,7 @@ function source(track: Track): NativeTrackSource {
   }
   const common = { instrumentId: def.id, isKit: def.isKit, params: parameters(def.params, track.instrumentParams) }
   if (def.kind === 'sampled' && def.set) return { kind: 'builtin-sampled', ...common, sampleSetId: def.set }
+  if (def.set) return { kind: 'builtin-synth', ...common, sampleSetId: def.set }
   return { kind: 'builtin-synth', ...common }
 }
 

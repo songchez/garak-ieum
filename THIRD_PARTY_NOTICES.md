@@ -104,6 +104,15 @@ SOFTWARE.
 - 라이선스: CC BY 4.0 <https://creativecommons.org/licenses/by/4.0/> — "The bitKlavier Grand sample library is covered by the CC BY 4.0 license"
 - 변경 사항: Stage Lid ORTF 마이크 44.1 kHz/16-bit 패키지에서 30음 × 16 벨로시티 레이어 중 4개(v3·v7·v11·v15)와 88개 키 릴리즈 샘플을 골라 48 kHz로 리샘플(soxr), 음역별 길이 상한과 페이드 아웃으로 자르고, 세트 전체에 하나의 공통 게인을 적용한 뒤 Opus 96 kbps(webm)·AAC 128 kbps(m4a)로 변환. 키 릴리즈 샘플은 음량을 낮춰 저장. 앱의 악기 이름은 "Concert Grand(콘서트 그랜드)"입니다.
 
+### C_S Fender Rhodes Mark II — `rhodes-mk2`
+
+- 저작자: tim.kahn
+- 출처: Freesound 팩 3957 <https://freesound.org/people/tim.kahn/packs/3957/> (예: <https://freesound.org/people/tim.kahn/sounds/65755/>)
+- 악기: Fender Rhodes Mark II 73 Stage Piano. 하프 출력을 튜브 프리앰프로 받아 녹음한 단음
+- 라이선스: 각 소리 페이지의 “Attribution 4.0” 링크가 <https://creativecommons.org/licenses/by/4.0/> 이며, 페이지 요약은 “You are free to share (to copy, distribute and transmit) and to remix (to adapt and modify)”이다. CC BY 4.0
+- 쓰지 않은 후보: jRhodes3 샘플은 CC BY-NC라 이 저장소에 넣지 않았다
+- 변경 사항: 로그인 없이 받을 수 있는 고음질 미리듣기(MP3)에서 약 3–4반음 간격의 음을 고르고, 약 5초로 자르고 페이드한 뒤 피치를 확인해 Opus 64 kbps·AAC 128 kbps로 변환. 벨로시티 레이어는 원본에 없다. 엠버 RB706 엔진 3이 이 세트를 피치 시프트해 재생하고, 그 위에 기존 톤·페이저·트레몰로·코러스를 얹는다
+
 ### Wurlitzer EP200 (E-Pianos) — `wurlitzer`
 
 - 저작자: Greg Sullivan (SFZ 매핑: kinwie)

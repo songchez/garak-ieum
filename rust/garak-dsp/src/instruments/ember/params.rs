@@ -16,7 +16,7 @@ pub const PARAMS: &[ParamDef] = &[
     // `tone` is index 0, like the other vintage instruments: the shared parity scene drives
     // parameter 0 to its maximum, and that must not switch the engine (which clears voices).
     d("tone", 0.35, -1.0, 1.0),
-    d("engine", 0.0, 0.0, 2.0),
+    d("engine", 3.0, 0.0, 3.0),
     d("attack", 0.028, 0.001, 4.0),
     d("decay", 18.0, 0.05, 30.0),
     d("sustain", 1.0, 0.0, 1.0),

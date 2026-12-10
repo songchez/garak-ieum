@@ -58,6 +58,18 @@ struct Voice {
     k: f64,
     ic1: f64,
     ic2: f64,
+    /// Engine 3: a zone of the bound Rhodes PCM, pitch-shifted.
+    samp: bool,
+    pos: f64,
+    step: f64,
+    step_base: f64,
+    off: u32,
+    len: u32,
+    loop_a: u32,
+    loop_b: u32,
+    zg: f64,
+    lp: f64,
+    lp_k: f64,
 }
 
 impl Default for Voice {
@@ -94,8 +106,36 @@ impl Default for Voice {
             k: 1.0,
             ic1: 0.0,
             ic2: 0.0,
+            samp: false,
+            pos: 0.0,
+            step: 1.0,
+            step_base: 1.0,
+            off: 0,
+            len: 0,
+            loop_a: 0,
+            loop_b: 0,
+            zg: 1.0,
+            lp: 0.0,
+            lp_k: 1.0,
         }
     }
+}
+
+/// One zone of the Rhodes sample bank. PCM is mono, packed in the buffer passed to [`Ember::bind_ep`].
+#[derive(Clone, Copy, Debug)]
+pub struct EpZone {
+    pub root: i16,
+    pub lo: i16,
+    pub hi: i16,
+    pub vlo: f32,
+    pub vhi: f32,
+    pub offset: u32,
+    pub frames: u32,
+    pub rate: u32,
+    pub loop_a: u32,
+    pub loop_b: u32,
+    pub gain: f32,
+    pub tune: f32,
 }
 
 #[derive(Clone, Debug)]
@@ -139,16 +179,21 @@ pub struct Ember {
     phaser: Phaser,
     chorus: Chorus,
     until_control: usize,
+    /// Bound sample bank (engine 3). Null until [`Self::bind_ep`]. The pointers are only read
+    /// during `render`, after the owner has rebound them for this block.
+    ep_zones: *const EpZone,
+    ep_count: usize,
+    ep_pcm: *const f32,
 }
 
 fn snap_engine(v: f64) -> u8 {
     let r = dmath::floor(v + 0.5);
     if r <= 0.0 {
         0
-    } else if r >= 2.0 {
-        2
+    } else if r >= 3.0 {
+        3
     } else {
-        1
+        r as u8
     }
 }
 
@@ -221,6 +266,9 @@ impl Ember {
             phaser,
             chorus: Chorus::new(rate),
             until_control: 0,
+            ep_zones: core::ptr::null(),
+            ep_count: 0,
+            ep_pcm: core::ptr::null(),
         };
         ember.refresh_rates();
         ember.pitch_factor = dmath::exp2(ember.p[params::TUNE] / 1200.0);
@@ -234,6 +282,56 @@ impl Ember {
         self.decay_k = env_k(p[params::DECAY] / T60_TAUS, self.rate);
         self.release_k = env_k(p[params::RELEASE] / T60_TAUS, self.rate);
         self.mod_decay_k = env_k((p[params::DECAY] * 0.22) / T60_TAUS, self.rate);
+    }
+
+    /// Engine 3 with no bank plays the tine, so a project still sounds before samples load.
+    fn sounding_engine(&self) -> u8 {
+        if self.engine == 3 && self.ep_count > 0 {
+            3
+        } else if self.engine == 3 {
+            0
+        } else {
+            self.engine
+        }
+    }
+
+    /// Install the Rhodes bank for this block. `zones` and `pcm` must outlive the next `render`.
+    pub fn bind_ep(&mut self, zones: *const EpZone, count: usize, pcm: *const f32) {
+        if count == 0 || zones.is_null() || pcm.is_null() {
+            self.ep_zones = core::ptr::null();
+            self.ep_count = 0;
+            self.ep_pcm = core::ptr::null();
+        } else {
+            self.ep_zones = zones;
+            self.ep_count = count;
+            self.ep_pcm = pcm;
+        }
+    }
+
+    fn zone_at(&self, index: usize) -> Option<EpZone> {
+        if index >= self.ep_count || self.ep_zones.is_null() {
+            return None;
+        }
+        // The owner rebound these pointers at the start of the block.
+        Some(unsafe { *self.ep_zones.add(index) })
+    }
+
+    fn pick_zone(&self, pitch: i16, vel: f32) -> Option<EpZone> {
+        let mut nearest: Option<(i32, EpZone)> = None;
+        let mut matched: Option<(i32, EpZone)> = None;
+        for i in 0..self.ep_count {
+            let Some(z) = self.zone_at(i) else { continue };
+            let dist = i32::from((pitch - z.root).abs());
+            if nearest.is_none_or(|(d, _)| dist < d) {
+                nearest = Some((dist, z));
+            }
+            let in_key = pitch >= z.lo && pitch <= z.hi;
+            let in_vel = vel + 1.0e-4 >= z.vlo && vel <= z.vhi + 1.0e-4;
+            if in_key && in_vel && matched.is_none_or(|(d, _)| dist < d) {
+                matched = Some((dist, z));
+            }
+        }
+        matched.or(nearest).map(|(_, z)| z)
     }
 
     fn speaker_from_tone(&mut self, tone: f64) {
@@ -256,7 +354,7 @@ impl Ember {
         if index == params::ATTACK || index == params::DECAY || index == params::RELEASE {
             self.refresh_rates();
         }
-        if (index == params::DECAY || index == params::RELEASE) && self.engine == 0 {
+        if (index == params::DECAY || index == params::RELEASE) && self.sounding_engine() == 0 {
             self.redamp_all();
         }
     }
@@ -316,9 +414,11 @@ impl Ember {
         let decay = self.p[params::DECAY];
         let sustain = self.p[params::SUSTAIN];
         let attack = self.p[params::ATTACK];
-        if self.engine == 0 {
+        if self.sounding_engine() == 0 {
             let natural = (decay * tine::shear_ratio(84.0)).min(40.0);
             (release.max(natural) + 0.25).min(30.0)
+        } else if self.sounding_engine() == 3 {
+            (release + 5.5).min(30.0)
         } else {
             (release.max(decay * (1.0 - sustain)) + attack + 0.05).min(30.0)
         }
@@ -359,7 +459,7 @@ impl Ember {
     fn release_where(&mut self, pick: impl Fn(&Voice) -> bool) {
         let p = self.p;
         let rate = self.rate;
-        let engine = self.engine;
+        let engine = self.sounding_engine();
         for v in self.voices.iter_mut() {
             if !pick(v) || !v.active {
                 continue;
@@ -412,10 +512,11 @@ impl Ember {
         self.order += 1;
         let same = self.voices.get(i).is_some_and(|v| v.active && v.pitch == pitch);
         let order = self.order;
-        let engine = self.engine;
+        let engine = self.sounding_engine();
         let factor = self.pitch_factor;
         let rate = self.rate;
         let p = self.p;
+        let zone = if engine == 3 { self.pick_zone(i16::from(pitch), vel as f32) } else { None };
         let Some(v) = self.voices.get_mut(i) else { return };
         if !same {
             *v = Voice::default();
@@ -435,7 +536,9 @@ impl Ember {
         } else if v.stage == 3 {
             v.stage = 2;
         }
-        if engine == 0 {
+        if let Some(z) = zone {
+            arm_sample(v, &z, vel, rate, factor);
+        } else if engine == 0 {
             excite_tine(v, &p, factor, rate, vel, same);
         } else if engine == 1 && !same {
             v.mod_env = 0.0;
@@ -505,7 +608,7 @@ impl Ember {
         self.bend = if (bend - self.controls.bend).abs() < 1.0e-4 { self.controls.bend } else { bend };
         let factor = dmath::exp2((self.bend + tune / 100.0) / 12.0);
         self.pitch_factor = factor;
-        let engine = self.engine;
+        let engine = self.sounding_engine();
         let rate = self.rate;
         let params = self.p;
         for v in self.voices.iter_mut() {
@@ -523,7 +626,7 @@ impl Ember {
     }
 
     fn retire(&mut self) {
-        let engine = self.engine;
+        let engine = self.sounding_engine();
         for v in self.voices.iter_mut() {
             if !v.active {
                 continue;
@@ -536,10 +639,10 @@ impl Ember {
             v.ic1 = dmath::flush(v.ic1);
             v.ic2 = dmath::flush(v.ic2);
             let energy: f64 = v.modes.iter().map(Mode::energy).sum();
-            let silent = if engine == 0 {
-                v.released && v.env < 1.0e-4 && energy < 1.0e-12 && v.hammer < 1.0e-6
-            } else {
+            let silent = if v.samp || engine != 0 {
                 v.released && v.env < 1.0e-4
+            } else {
+                v.released && v.env < 1.0e-4 && energy < 1.0e-12 && v.hammer < 1.0e-6
             };
             if silent {
                 *v = Voice::default();
@@ -569,7 +672,8 @@ impl Ember {
     }
 
     fn voices_into(&mut self, mono: &mut [f64]) {
-        let engine = self.engine;
+        let engine = self.sounding_engine();
+        let pcm = self.ep_pcm;
         let attack_k = self.attack_k;
         let decay_k = self.decay_k;
         let release_k = self.release_k;
@@ -586,10 +690,14 @@ impl Ember {
                 if !v.active {
                     continue;
                 }
-                let raw = match engine {
-                    0 => tick_tine(v, &mut noise, hammer_decay),
-                    1 => tick_fm(v, fm_index, fm_ratio, attack_k, mod_decay_k),
-                    _ => tick_sub(v, shape),
+                let raw = if v.samp {
+                    tick_sample(v, pcm)
+                } else {
+                    match engine {
+                        1 => tick_fm(v, fm_index, fm_ratio, attack_k, mod_decay_k),
+                        2 => tick_sub(v, shape),
+                        _ => tick_tine(v, &mut noise, hammer_decay),
+                    }
                 };
                 tick_env(v, attack_k, decay_k, release_k, sustain);
                 sum += raw * v.env * v.amp;
@@ -702,6 +810,48 @@ fn tick_env(v: &mut Voice, attack_k: f64, decay_k: f64, release_k: f64, sustain:
             }
         }
     }
+}
+
+fn arm_sample(v: &mut Voice, z: &EpZone, vel: f64, rate: f64, factor: f64) {
+    let semis = (f64::from(v.pitch) - f64::from(z.root)) / 12.0 + f64::from(z.tune) / 1200.0;
+    let ratio = dmath::exp2(semis) * f64::from(z.rate.max(1)) / rate;
+    let fc = 650.0 + 9_000.0 * vel * vel;
+    v.samp = true;
+    v.pos = 0.0;
+    v.step_base = ratio;
+    v.step = ratio * factor;
+    v.off = z.offset;
+    v.len = z.frames;
+    v.loop_a = z.loop_a;
+    v.loop_b = z.loop_b;
+    v.zg = f64::from(z.gain) * 0.45;
+    v.lp = 0.0;
+    v.lp_k = dmath::one_pole(1.0 / (core::f64::consts::TAU * fc), rate);
+}
+
+fn tick_sample(v: &mut Voice, pcm: *const f32) -> f64 {
+    if !v.samp || pcm.is_null() || v.len < 2 {
+        return 0.0;
+    }
+    let mut pos = v.pos;
+    if v.loop_b > v.loop_a.saturating_add(8) && pos >= f64::from(v.loop_b) {
+        let span = f64::from(v.loop_b - v.loop_a);
+        pos = f64::from(v.loop_a) + (pos - f64::from(v.loop_b)) % span;
+    }
+    if pos >= f64::from(v.len.saturating_sub(1)) {
+        v.pos = f64::from(v.len);
+        v.env = 0.0;
+        return 0.0;
+    }
+    let i = pos as u32;
+    let frac = pos - f64::from(i);
+    // `off + i + 1` stays inside this zone: pos is below len - 1.
+    let s0 = unsafe { f64::from(*pcm.add((v.off + i) as usize)) };
+    let s1 = unsafe { f64::from(*pcm.add((v.off + i + 1) as usize)) };
+    let s = s0 + (s1 - s0) * frac;
+    v.lp += (s - v.lp) * v.lp_k;
+    v.pos = pos + v.step;
+    v.lp * v.zg
 }
 
 fn tick_tine(v: &mut Voice, noise: &mut Noise, hammer_decay: f64) -> f64 {
@@ -877,6 +1027,10 @@ fn tonebar_ratio(f0: f64, tonebar: f64) -> f64 {
 }
 
 fn tune_voice(v: &mut Voice, p: &[f64; params::N], factor: f64, rate: f64, engine: u8) {
+    if v.samp {
+        v.step = v.step_base * factor;
+        return;
+    }
     let f0 = dmath::note_hz(f64::from(v.pitch)) * factor;
     let dt = (f0 / rate).min(0.45);
     v.dt = dt;
@@ -1047,6 +1201,35 @@ mod tests {
         let percent = elapsed / seconds * 100.0;
         std::println!("ember worst-case 8 voices: {percent:.2}% of one core");
         assert!(percent < 3.0, "{percent:.2}%");
+    }
+
+    #[test]
+    fn sampled_engine_plays_a_bound_zone_through_the_phaser() {
+        let mut inst = ember();
+        let sr = 48_000u32;
+        let mut pcm = std::vec![0.0f32; sr as usize];
+        for (i, s) in pcm.iter_mut().enumerate() {
+            *s = (i as f32 * 0.09).sin() * 0.5;
+        }
+        let zone = EpZone {
+            root: 60,
+            lo: 0,
+            hi: 127,
+            vlo: 0.0,
+            vhi: 1.0,
+            offset: 0,
+            frames: sr,
+            rate: sr,
+            loop_a: 0,
+            loop_b: 0,
+            gain: 1.0,
+            tune: 0.0,
+        };
+        inst.bind_ep(core::ptr::from_ref(&zone), 1, pcm.as_ptr());
+        let (l, r) = render(&mut inst, 0.35, &[(0, on(0, 60, 0.85, 1))]);
+        assert!(peak(&l) > 0.008, "silent {}", peak(&l));
+        assert!(l != r, "phaser should move the image");
+        assert!(l.iter().chain(r.iter()).all(|v| v.is_finite()));
     }
 
     #[test]

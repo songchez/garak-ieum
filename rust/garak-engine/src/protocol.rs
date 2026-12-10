@@ -131,7 +131,9 @@ fn source(value: &Json) -> Result<Source, Error> {
         s.instrument_id = id_string(value, "instrumentId")?;
         s.is_kit = boolean(value, "isKit", false)?;
         s.params = parameters(value.get("params"))?;
-        if s.kind == SourceKind::BuiltinSampled {
+        if s.kind == SourceKind::BuiltinSampled
+            || (s.kind == SourceKind::BuiltinSynth && value.get("sampleSetId").is_some())
+        {
             s.sample_set_id = id_string(value, "sampleSetId")?;
         }
     }

@@ -18,6 +18,7 @@ use std::path::Path;
 use std::process::ExitCode;
 
 use garak_dsp::fx::reverb;
+use garak_dsp::instruments::ember::EpZone;
 use garak_dsp::instruments::{Instrument, InstrumentEvent, InstrumentKind, event};
 use garak_dsp::{EffectKind, Fx};
 
@@ -64,7 +65,7 @@ const PRESETS: &[Preset] = &[
         id: "phase-ep",
         name: "Ember Phase EP",
         params: &[
-            ("engine", 0.0),
+            ("engine", 3.0),
             ("tone", 0.35),
             ("attack", 0.028),
             ("decay", 18.0),
@@ -97,18 +98,16 @@ const PRESETS: &[Preset] = &[
         id: "coastline",
         name: "Coastline EP",
         params: &[
-            ("engine", 1.0),
-            ("tone", 0.35),
-            ("attack", 0.026),
-            ("decay", 4.2),
-            ("sustain", 0.05),
-            ("release", 0.4),
-            ("fmRatio", 3.5),
-            ("fmIndex", 3.2),
+            ("engine", 3.0),
+            ("tone", 0.45),
+            ("attack", 0.012),
+            ("decay", 1.4),
+            ("sustain", 0.1),
+            ("release", 0.35),
             ("phMix", 0.0),
             ("chorus", 0.0),
             ("tremDepth", 0.0),
-            ("drive", 0.14),
+            ("drive", 0.1),
         ],
         phrase: &[(52, 0.8, 0.0, 2.4), (55, 0.72, 0.0, 2.4), (59, 0.7, 0.0, 2.4), (64, 0.66, 0.0, 2.4)],
     },
@@ -375,6 +374,10 @@ fn run(args: Vec<String>) -> Result<(), String> {
         let value: f64 = value.parse().map_err(|_| format!("bad value in --set {set}"))?;
         set_named(&mut inst, id, value)?;
     }
+    let rhodes = if wants_samples(preset) { Some(load_rhodes(sr)?) } else { None };
+    if let Some(bank) = &rhodes {
+        inst.bind_ep(bank.zones.as_ptr(), bank.zones.len(), bank.pcm.as_ptr());
+    }
     let (mut left, mut right) = render(&mut inst, sr, seconds, block, &score);
     let wet = args.iter().any(|a| a == "--wet");
     if wet {
@@ -393,6 +396,73 @@ fn run(args: Vec<String>) -> Result<(), String> {
         preset.name
     );
     Ok(())
+}
+
+fn wants_samples(preset: &Preset) -> bool {
+    preset.params.iter().any(|(id, value)| *id == "engine" && *value >= 2.5)
+}
+
+struct RhodesBank {
+    zones: Vec<EpZone>,
+    pcm: Vec<f32>,
+}
+
+/// Decode `public/samples/rhodes-mk2` (Opus) into the bank Ember engine 3 plays.
+fn load_rhodes(sr: f64) -> Result<RhodesBank, String> {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../public/samples/rhodes-mk2");
+    let text = std::fs::read_to_string(dir.join("zones.txt")).map_err(|err| err.to_string())?;
+    let mut zones = Vec::new();
+    let mut pcm = Vec::new();
+    let rate = sr.round() as u32;
+    for line in text.lines().skip(1).filter(|l| !l.is_empty()) {
+        let mut parts = line.split_whitespace();
+        let root = parts.next().ok_or("zone")?.parse::<i16>().map_err(|_| "root".to_string())?;
+        let lo = parts.next().ok_or("zone")?.parse::<i16>().map_err(|_| "lo".to_string())?;
+        let hi = parts.next().ok_or("zone")?.parse::<i16>().map_err(|_| "hi".to_string())?;
+        let tune = parts.next().ok_or("zone")?.parse::<f32>().map_err(|_| "tune".to_string())?;
+        let file = parts.next().ok_or("zone")?;
+        let samples = ffmpeg_f32(&dir.join(format!("{file}.webm")), rate)?;
+        let offset = pcm.len() as u32;
+        let frames = samples.len() as u32;
+        pcm.extend(samples);
+        zones.push(EpZone {
+            root,
+            lo,
+            hi,
+            vlo: 0.0,
+            vhi: 1.0,
+            offset,
+            frames,
+            rate,
+            loop_a: 0,
+            loop_b: 0,
+            gain: 1.0,
+            tune,
+        });
+    }
+    if zones.is_empty() {
+        return Err("rhodes-mk2 has no zones".into());
+    }
+    Ok(RhodesBank { zones, pcm })
+}
+
+fn ffmpeg_f32(path: &Path, rate: u32) -> Result<Vec<f32>, String> {
+    let output = std::process::Command::new("ffmpeg")
+        .args(["-v", "error", "-i"])
+        .arg(path)
+        .args(["-f", "f32le", "-ac", "1", "-ar", &rate.to_string(), "-"])
+        .output()
+        .map_err(|err| err.to_string())?;
+    if !output.status.success() {
+        return Err(String::from_utf8_lossy(&output.stderr).into_owned());
+    }
+    let mut pcm = Vec::with_capacity(output.stdout.len() / 4);
+    for chunk in output.stdout.chunks(4) {
+        if let Ok(bytes) = chunk.try_into() {
+            pcm.push(f32::from_le_bytes(bytes));
+        }
+    }
+    Ok(pcm)
 }
 
 fn flag(args: &[String], name: &str) -> Result<Option<String>, String> {

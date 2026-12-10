@@ -43,6 +43,7 @@ export const EMBER_RB706_DEFINITION = {
   isKit: false,
   icon: 'keys',
   color: '#e0a06a',
-  description: '페이저 전기 피아노와 가벼운 FM·폴리 신스. 기본 음색은 Ember Phase EP',
+  description: '페이저 전기 피아노와 가벼운 FM·폴리 신스. 기본 음색은 로즈 샘플 위의 Ember Phase EP',
+  set: 'rhodes-mk2',
   params: EMBER_RB706_PARAMS,
 } as const

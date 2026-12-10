@@ -335,6 +335,14 @@ impl Instrument {
 
     /// Renders `min(left.len(), right.len())` frames (overwriting the buffers), applying `events`
     /// at their offsets. Events must be sorted by offset; offsets past the block apply at its end.
+    /// Rhodes zones for Ember engine 3. Ignored by the other instruments. The slices must stay
+    /// put until the next `process` returns.
+    pub fn bind_ep(&mut self, zones: *const ember::EpZone, count: usize, pcm: *const f32) {
+        if let Engine::Ember(e) = &mut self.engine {
+            e.bind_ep(zones, count, pcm);
+        }
+    }
+
     pub fn process(&mut self, left: &mut [f32], right: &mut [f32], events: &[InstrumentEvent]) {
         let frames = left.len().min(right.len());
         let mut next = 0usize;

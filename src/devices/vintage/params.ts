@@ -72,7 +72,7 @@ const choice = (value: number, label: string) => ({ value, label })
 /** Defaults are the Ember Phase EP preset. Ids match `instruments/ember/params.rs` (append only). */
 export const EMBER_RB706_PARAMS: readonly ParamDef[] = [
   { id: 'tone', label: '톤', min: -1, max: 1, default: 0.35, unit: 'signed' },
-  { id: 'engine', label: '엔진', min: 0, max: 2, default: 0, unit: 'x', options: [choice(0, '타인'), choice(1, 'FM'), choice(2, '폴리')] },
+  { id: 'engine', label: '엔진', min: 0, max: 3, default: 3, unit: 'x', options: [choice(0, '타인'), choice(1, 'FM'), choice(2, '폴리'), choice(3, '샘플')] },
   { id: 'attack', label: '어택', min: 0.001, max: 4, default: 0.028, unit: 's', scale: 'log' },
   { id: 'decay', label: '울림', min: 0.05, max: 30, default: 18, unit: 's', scale: 'log' },
   pct('sustain', '서스테인', 1),
