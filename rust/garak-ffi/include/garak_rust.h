@@ -128,6 +128,7 @@ int32_t garak_rs_reverb_prepare_kernels(const float* left, const float* right, s
 /* Desktop tail thread: arm while the thread is alive, pump one Gardner tail job (1 if one ran). */
 void garak_rs_reverb_tail_arm(int32_t on);
 int32_t garak_rs_reverb_tail_pump(void);
+void garak_rs_reverb_tail_barrier(void);
 uint64_t garak_rs_reverb_tail_late(void);
 
 int32_t garak_rs_fx_init(GarakRsFx* fx, uint32_t kind, double sample_rate, double bpm, const double* params,

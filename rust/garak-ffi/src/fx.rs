@@ -210,6 +210,13 @@ pub unsafe extern "C" fn garak_rs_reverb_prepare_kernels(
     i32::from(reverb::prepare_kernels(l, r, ir_len, k))
 }
 
+/// Drop queued tail jobs and wait until the worker is not inside one. The host calls this
+/// before freeing a graph, so a later thread cannot run a descriptor into freed memory.
+#[unsafe(no_mangle)]
+pub extern "C" fn garak_rs_reverb_tail_barrier() {
+    reverb::tail_barrier();
+}
+
 /// The desktop tail thread calls this once it is running (`on != 0`) and before it stops.
 /// While armed, large reverb partitions are queued for [`garak_rs_reverb_tail_pump`] instead of
 /// being spread across the audio block. Web and offline builds leave it disarmed.

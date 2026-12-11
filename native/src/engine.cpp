@@ -42,6 +42,8 @@ namespace {
 extern "C" {
 void garak_rs_reverb_tail_arm(int on);
 int garak_rs_reverb_tail_pump(void);
+// Drops queued tail jobs and waits until the worker is outside one. Call before freeing reverbs.
+void garak_rs_reverb_tail_barrier(void);
 }
 
 // Large reverb partitions run here, below the device callback (TIME_CRITICAL / time-constraint).
@@ -73,6 +75,10 @@ struct TailPump {
   }
   void shutdown() noexcept {
     garak_rs_reverb_tail_arm(0);
+    // Queued jobs point at reverbs this engine is about to free. Drain them and wait out
+    // any job already inside fft before joining, or the next engine's thread would run a
+    // dangling descriptor.
+    garak_rs_reverb_tail_barrier();
     stop.store(true, std::memory_order_release);
     if (thread.joinable()) thread.join();
   }

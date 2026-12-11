@@ -308,7 +308,14 @@ impl Kernel for Reverb<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::{Mutex, MutexGuard};
     use std::vec;
+
+    /// The tail queue, arm flag and late counter are process-global. These tests must not overlap.
+    fn tail_test_lock() -> MutexGuard<'static, ()> {
+        static LOCK: Mutex<()> = Mutex::new(());
+        LOCK.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
 
     #[test]
     fn convolution_reports_no_latency() {
@@ -333,6 +340,7 @@ mod tests {
 
     #[test]
     fn late_worker_matches_the_sliced_convolver() {
+        let _guard = tail_test_lock();
         use core::sync::atomic::Ordering;
         let ir_len: usize = 24_000;
         let ir: std::vec::Vec<f32> =
@@ -391,6 +399,7 @@ mod tests {
     /// runs and still matches the time-sliced render.
     #[test]
     fn rig_convolver_publishes_tail_jobs() {
+        let _guard = tail_test_lock();
         let sr = 48_000.0;
         let len = ir_len(sr, 0);
         let (mut l, mut r) = (vec![0.0f32; len], vec![0.0f32; len]);
