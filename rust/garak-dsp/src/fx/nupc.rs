@@ -884,21 +884,25 @@ pub fn tail_arm(on: bool) {
 
 /// One queued tail job. The host's tail thread calls this; false means the queue was empty
 /// or a graph retire has asked the worker to stand aside.
+///
+/// `BUSY` / `HOLD` are `SeqCst`. A release store of `BUSY` followed by an acquire load of
+/// `HOLD` can be reordered (x86 store buffer included), so the barrier could observe `BUSY`
+/// clear, drop the queue, and free the reverb while this thread was already inside the job.
 pub fn tail_pump() -> bool {
-    if HOLD.load(Ordering::Acquire) {
+    if HOLD.load(Ordering::SeqCst) {
         return false;
     }
-    BUSY.store(true, Ordering::Release);
-    if HOLD.load(Ordering::Acquire) {
-        BUSY.store(false, Ordering::Release);
+    BUSY.store(true, Ordering::SeqCst);
+    if HOLD.load(Ordering::SeqCst) {
+        BUSY.store(false, Ordering::SeqCst);
         return false;
     }
     let Some(desc) = pop() else {
-        BUSY.store(false, Ordering::Release);
+        BUSY.store(false, Ordering::SeqCst);
         return false;
     };
     unsafe { (desc.run)(desc.ctx) };
-    BUSY.store(false, Ordering::Release);
+    BUSY.store(false, Ordering::SeqCst);
     true
 }
 
@@ -906,12 +910,12 @@ pub fn tail_pump() -> bool {
 /// until it has left the one it is inside, and discard anything still queued (live reverbs
 /// finish those on the audio thread at their deadline — same steps, same bits).
 pub fn tail_barrier() {
-    HOLD.store(true, Ordering::Release);
-    while BUSY.load(Ordering::Acquire) {
+    HOLD.store(true, Ordering::SeqCst);
+    while BUSY.load(Ordering::SeqCst) {
         core::hint::spin_loop();
     }
     while pop().is_some() {}
-    HOLD.store(false, Ordering::Release);
+    HOLD.store(false, Ordering::SeqCst);
 }
 
 /// Jobs the audio thread had to finish itself because the worker missed the deadline.

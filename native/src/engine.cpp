@@ -110,7 +110,9 @@ struct TailPump {
   void shutdown() noexcept {
     if (!live) return;
     live = false;
-    try { release(); } catch (...) {}
+    // Barrier runs before this returns, so a join failure must not be swallowed: the
+    // caller frees the reverbs next, and a still-running worker would use them.
+    release();
   }
   ~TailPump() { shutdown(); }
 };
