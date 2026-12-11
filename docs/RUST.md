@@ -527,7 +527,7 @@ DSP를 바꾸면 체크섬이 바뀝니다. `cargo test -p garak-dsp parity_scen
 | 프로필 | 설정 | 용도 |
 |---|---|---|
 | `dev` | opt-level 0, `garak-dsp`·`libm`만 1, incremental, 줄 번호 디버그 정보만, panic=abort | 편집·테스트 반복 |
-| `release` | opt-level 3, `lto = "thin"`, `codegen-units = 1`, panic=abort | 네이티브 staticlib (CMake는 항상 이 프로필) |
+| `release` | opt-level 3, `lto = "thin"`, `codegen-units = 1`, panic=abort | 네이티브 staticlib. 배포·CI·`pnpm native:build`·`pnpm rust:build`. 로컬 `pnpm desktop:dev`만 별도 빌드 트리에서 opt-level 2, LTO 없음, codegen-units 16, incremental로 덮어씀 |
 | `wasm` | release 상속 + `lto = "fat"`, `strip` | `wasm-engine`의 바탕. (기록: 삭제된 `garak-dsp.wasm`은 이 프로필로 빌드했고, opt-level `"s"`는 82 KiB로 20 KiB 작지만 워크릿은 CPU가 병목이라 3을 유지) |
 | `wasm-engine` | `wasm` 상속 + opt-level `"s"`, `garak-dsp`만 3 | `pnpm rust:wasm` → `garak-engine.wasm` ([RUST_ENGINE 5.5](RUST_ENGINE.md#55-크기)) |
 

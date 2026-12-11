@@ -90,18 +90,18 @@ powershell -ExecutionPolicy Bypass -File scripts/setup-rust.ps1   # 한 번만
 pnpm desktop:dev
 ```
 
-`desktop:dev`는 Rust 엔진·C++ 호스트·웹앱(WASM 모듈 포함)·MCP·Electron 코드를 빌드한 뒤 Electron 창을 엽니다. 네이티브 호스트는 Rust 없이 빌드할 수 없습니다([Rust 오디오 코어](RUST.md#빌드와-rust-없는-개발)). 실행 파일로 사용할 코드를 확인하는 흐름이며, 소스를 수정한 후 다시 실행해 반영합니다.
+`pnpm desktop:dev`는 로컬에서 반복할 때 쓰는 명령입니다. 네이티브 호스트는 별도 빌드 트리에서 release 설정을 덮어 씁니다(opt-level 2, LTO 없음, 증분 컴파일). 워크스페이스 `[profile.release]`는 그대로입니다. 네이티브·Rust 입력이 이전과 같으면 구성·컴파일·설치를 건너뜁니다. CTest는 돌리지 않습니다. 화면은 `tsc`와 Vite만 빌드하며, 웹용 `garak-engine.wasm`(fat LTO)과 라이선스 고지 재생성은 하지 않습니다. 데스크톱은 `garak-audio-host`와 `garak-ffi`로 소리를 내므로 이 모듈이 없어도 창이 뜨고 재생·편집이 됩니다. 정보 창에서 GPL·제3자·소스 안내를 열려면 먼저 `pnpm licenses:prepare`를 실행하세요. 배포용 `pnpm build`, `desktop:pack`, `desktop:build`, `desktop:build:mac`은 그대로 release 프로필, CTest, wasm 크기 예산, 라이선스 고지를 유지합니다. 네이티브 호스트는 Rust 없이 빌드할 수 없습니다([Rust 오디오 코어](RUST.md#빌드와-rust-없는-개발)). 소스를 수정한 뒤 같은 명령을 다시 실행하면 바뀐 부분만 다시 빌드합니다.
 
 Windows 설치물은 **Visual Studio 2022 또는 Build Tools 2022의 C++ 데스크톱 개발 도구와 Windows SDK**를 준비한 Windows에서 빌드합니다. **CMake 3.25 이상**도 필요합니다. 네이티브 오디오와 MCP 실행 파일을 컴파일하고 ASIO·VST3·miniaudio·JSON 소스는 [고정 manifest](../native/dependencies.lock.json)의 SHA-256을 검사합니다. 대응 소스 ZIP의 `native/dependency-sources/` archive를 우선 사용합니다. 설치 파일을 받아 사용하는 사람에게는 이 개발 도구가 필요하지 않습니다.
 
 | 명령 | 역할 |
 |---|---|
-| `pnpm native:build` | 고정 SDK로 C++ 셸과 Rust 엔진(`garak-ffi`)·테스트 VST3 빌드, CTest(Rust 패리티 포함) 실행, 배포용 helper·고지 설치 |
+| `pnpm native:build` | 고정 SDK로 C++ 셸과 Rust 엔진(`garak-ffi`, release 프로필)·테스트 VST3 빌드, CTest(Rust 패리티 포함) 실행, 배포용 helper·고지 설치. 병렬도는 코어 수와 메모리로 정하고 `GARAK_NATIVE_PARALLEL`로 덮어쓸 수 있습니다 |
 | `pnpm rust:test` / `pnpm rust:check` | Rust 워크스페이스 테스트 / `cargo fmt --check`와 clippy(호스트·wasm32) |
 | `pnpm native:test` | 실제 helper와 VST3 fixture의 IPC·자산·상태·녹음·WAV 스모크 |
 | `pnpm desktop:compile` | Electron main·preload TypeScript를 `dist-desktop`으로 빌드 |
 | `pnpm desktop:launcher` | Windows에서 MCP 콘솔 실행 파일 `garak-mcp.exe` 빌드; 다른 OS에서는 이 Windows 단계 건너뜀 |
-| `pnpm desktop:dev` | 네이티브 호스트·웹앱·MCP·Electron 코드를 빌드하고 로컬 Electron 실행 |
+| `pnpm desktop:dev` | 로컬 반복. 빠른 네이티브 호스트(입력 같으면 재사용, CTest 생략), WASM·라이선스 재생성 없이 화면 번들, Electron 실행. 강제 재빌드는 `GARAK_NATIVE_REUSE=0` |
 | `pnpm desktop:pack` | 현재 OS용 압축되지 않은 앱 디렉터리 생성; Windows에서는 MCP 콘솔 실행 파일 포함 |
 | `pnpm desktop:build` | MCP 콘솔 실행 파일을 포함한 Windows x64 NSIS 설치 파일 생성; 공개 배포 안 함 |
 | `pnpm desktop:test` | 패키징된 앱을 Playwright로 실행해 기본 동작 확인 |

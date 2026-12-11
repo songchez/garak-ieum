@@ -98,9 +98,12 @@ struct TailPump {
     std::lock_guard lock(s.mu);
     if (s.users <= 0) return;
     if (--s.users == 0) {
+      // Stop before the barrier. Otherwise the worker can pass the stop check, the
+      // barrier can return, and the worker can enter one more pump while this engine
+      // frees the reverbs. Windows native-engine dies there (access violation).
+      s.stop.store(true, std::memory_order_seq_cst);
       garak_rs_reverb_tail_arm(0);
       garak_rs_reverb_tail_barrier();
-      s.stop.store(true, std::memory_order_release);
       if (s.thread.joinable()) s.thread.join();
     } else {
       garak_rs_reverb_tail_barrier();

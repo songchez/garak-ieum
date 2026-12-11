@@ -1,8 +1,10 @@
 #!/usr/bin/env node
 // Daily Rust commands (docs/RUST.md): `pnpm rust:test | rust:build | rust:wasm | rust:check`.
 // Runs cargo inside rust/, where rust-toolchain.toml pins the toolchain. `pnpm build` runs the
-// `web-build` step below. The web app renders only through garak-engine.wasm: `pnpm dev` without it
-// shows the engine load error instead of sound, so build it once with `pnpm rust:wasm`.
+// `web-build` step below. Local `pnpm desktop:dev` does not: the desktop app renders through the
+// native host (garak-audio-host + garak-ffi), not garak-engine.wasm. The web app renders only
+// through garak-engine.wasm: `pnpm dev` without it shows the engine load error instead of sound,
+// so build it once with `pnpm rust:wasm`.
 import { spawnSync } from 'node:child_process'
 import { appendFileSync, copyFileSync, existsSync, mkdirSync, readFileSync, statSync } from 'node:fs'
 import os from 'node:os'

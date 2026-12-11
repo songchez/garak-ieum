@@ -29,7 +29,7 @@ pnpm rust:wasm
 pnpm dev
 ```
 
-`pnpm rust:wasm`은 웹 오디오 엔진(`public/wasm/garak-engine.wasm`)을 한 번 만듭니다. 웹 앱은 이 엔진으로만 소리를 내므로, 만들지 않으면 소리 대신 엔진 로드 오류가 보입니다.
+`pnpm rust:wasm`은 웹 오디오 엔진(`public/wasm/garak-engine.wasm`)을 한 번 만듭니다. 웹 앱은 이 엔진으로만 소리를 내므로, 만들지 않으면 소리 대신 엔진 로드 오류가 보입니다. `pnpm dev`는 라이선스 고지를 매번 다시 만들지 않습니다. 앱을 켜고 편집하는 데는 그 파일이 필요 없고, 정보 창의 GPL·제3자·소스 안내 링크는 `pnpm licenses:prepare` 또는 `pnpm build` 이후에 열립니다.
 
 설치가 성공하면 터미널에 표시된 **Local 주소**를 브라우저에서 엽니다. 기본 포트가 사용 중이면 Vite가 다른 포트를 사용할 수 있으므로 실제 출력 주소를 확인하세요. 새 포트는 별도의 브라우저 저장 공간을 사용합니다.
 

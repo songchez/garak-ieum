@@ -7,6 +7,7 @@ desktop-test-results/
 build/native/
 build/native-audio/
 build/native-work/
+build/native-work-dev-native/
 build/native-deps/
 build/native-rust/
 .sites-runtime/
