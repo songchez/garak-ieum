@@ -150,6 +150,7 @@ impl Renderer {
         parallel: Option<&Parallel>,
     ) {
         // Graph swaps reset or continue tracks at the shell's position.
+        garak_dsp::fx::reverb::set_convolution_offline(self.config.offline);
         self.position = info.position;
         self.playing = info.playing;
         self.consume_until(info.allowed);

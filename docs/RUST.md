@@ -157,7 +157,7 @@ CMake(`GarakRust.cmake`)는 컴파일러로 타깃을 고릅니다: MSVC → `*-
 | delay(핑퐁·싱크·테이프 에이지·하이/로우컷·dry), chorus, phaser, flanger, tremolo(오토팬·싱크), limiter, gate, tape, bitcrusher, utility | `sigimsae_effects.inc` | `kernels.ts` | `fx/{delay,modulation,dynamics,color}.rs`, `utility.rs` |
 | eq(8밴드, 밴드당 최대 4단), filter(스윕) | `eq_effects.inc` | (내장 노드) | `fx/eq.rs` |
 | compressor, drive(17탭 하프밴드 2배 오버샘플, 지연 8프레임) | `dsp.cpp` | (내장 노드) | `fx/dynamics.rs`, `fx/color.rs` |
-| reverb(IR 합성 + 64/512/4096 분할 컨볼루션, 프리딜레이, dry) | `dsp.cpp` | `reverb.ts`(IR만) | `fx/reverb.rs` |
+| reverb(IR 합성 + Gardner 128…4096 비균일 분할 컨볼루션, 프리딜레이, dry) | `dsp.cpp` | `reverb.ts`(IR만) | `fx/reverb.rs`, `fx/nupc.rs` |
 
 C++ 클래스 구조를 그대로 옮겼습니다: 같은 상태, 같은 연산 순서, 같은 float 반올림 지점(`static_cast<float>` 위치), `std::max/min/clamp`의 비교 방향까지. 단순화한 곳은 Rust가 허용하는 범위입니다:
 

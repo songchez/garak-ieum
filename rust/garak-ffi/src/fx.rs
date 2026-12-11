@@ -210,6 +210,28 @@ pub unsafe extern "C" fn garak_rs_reverb_prepare_kernels(
     i32::from(reverb::prepare_kernels(l, r, ir_len, k))
 }
 
+/// The desktop tail thread calls this once it is running (`on != 0`) and before it stops.
+/// While armed, large reverb partitions are queued for [`garak_rs_reverb_tail_pump`] instead of
+/// being spread across the audio block. Web and offline builds leave it disarmed.
+#[unsafe(no_mangle)]
+pub extern "C" fn garak_rs_reverb_tail_arm(on: i32) {
+    reverb::tail_arm(on != 0);
+}
+
+/// Runs one queued tail-convolution job. Returns 1 when a job ran, 0 when the queue was empty
+/// or a retire has asked the worker to stand aside. Real-time safe for the worker thread; the
+/// audio thread does not call it.
+#[unsafe(no_mangle)]
+pub extern "C" fn garak_rs_reverb_tail_pump() -> i32 {
+    i32::from(reverb::tail_pump())
+}
+
+/// How many tail jobs the audio thread finished itself because the worker missed the deadline.
+#[unsafe(no_mangle)]
+pub extern "C" fn garak_rs_reverb_tail_late() -> u64 {
+    reverb::tail_late_jobs()
+}
+
 /// Builds an effect in `fx` (C++ `makeEffect`). `params`: `count` values in catalog order
 /// (missing -> default, out of range -> clamped). `storage` and `kernels` must outlive the effect
 /// and keep their address. Returns `GARAK_RS_OK` or a negative `GARAK_RS_ERR_*`.

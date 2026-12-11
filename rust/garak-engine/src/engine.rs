@@ -585,6 +585,11 @@ impl Controller {
 
     /// Frees graphs and tracks the renderer retired (C++ `collectRetired`).
     pub fn collect(&mut self) {
+        // A retired graph may still have a tail-convolution job in flight. The worker finishes
+        // or drops that job before the graph is freed; live reverbs redo a dropped job inline.
+        if self.retired.peek().is_some() {
+            garak_dsp::fx::reverb::tail_barrier();
+        }
         while self.retired.pop().is_some() {}
         self.cache.trim();
     }
@@ -1743,6 +1748,7 @@ impl Renderer {
     /// Like `render`, with the live input block (`channels` interleaved, `out.len() / 2` frames) that
     /// monitored tracks hear (engine.cpp `render(output, input, frames, channels)`). Real-time safe.
     pub fn render_io(&mut self, out: &mut [f32], input: &[f32], channels: usize) {
+        garak_dsp::fx::reverb::set_convolution_offline(self.config.offline);
         self.consume();
         let frames = (out.len() / 2) as u32;
         let rate = f64::from(self.config.sample_rate);

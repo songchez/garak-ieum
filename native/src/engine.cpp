@@ -17,8 +17,19 @@
 #include <set>
 #include <stdexcept>
 #include <string_view>
+#include <chrono>
 #include <thread>
 #include <tuple>
+#if defined(_WIN32)
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+#elif defined(__APPLE__)
+#include <pthread/qos.h>
+#else
+#include <sys/resource.h>
+#endif
 #include <type_traits>
 #include <unordered_map>
 #include <utility>
@@ -28,6 +39,46 @@
 
 namespace garak {
 namespace {
+extern "C" {
+void garak_rs_reverb_tail_arm(int on);
+int garak_rs_reverb_tail_pump(void);
+}
+
+// Large reverb partitions run here, below the device callback (TIME_CRITICAL / time-constraint).
+// The audio thread only publishes lock-free job descriptors.
+struct TailPump {
+  std::atomic<bool> stop{false};
+  std::thread thread;
+  static void prioritise() noexcept {
+#if defined(_WIN32)
+    // Below THREAD_PRIORITY_TIME_CRITICAL, which the device callback uses.
+    SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_HIGHEST);
+#elif defined(__APPLE__)
+    // Below the IOProc's time-constraint policy.
+    pthread_set_qos_class_self_np(QOS_CLASS_USER_INITIATED, 0);
+#else
+    // Slightly below a normal-priority thread. A realtime audio callback still preempts this.
+    setpriority(PRIO_PROCESS, 0, 1);
+#endif
+  }
+  TailPump() {
+    thread = std::thread([this] {
+      prioritise();
+      while (!stop.load(std::memory_order_acquire)) {
+        if (!garak_rs_reverb_tail_pump()) std::this_thread::sleep_for(std::chrono::microseconds(100));
+      }
+    });
+    garak_rs_reverb_tail_arm(1);
+  }
+  void shutdown() noexcept {
+    garak_rs_reverb_tail_arm(0);
+    stop.store(true, std::memory_order_release);
+    if (thread.joinable()) thread.join();
+  }
+  ~TailPump() { shutdown(); }
+};
+
+
 constexpr std::size_t maxVoices = 128, maxPluginEvents = 2048;
 constexpr std::int64_t unlimitedFrame = std::numeric_limits<std::int64_t>::max() / 4;
 constexpr double pi = 3.14159265358979323846264338327950288;
@@ -917,10 +968,12 @@ struct RenderEngine::Impl {
     std::int64_t position=0;std::uint32_t count=0,cursor=0,channels=0;bool playing=false;
   } block;
 
+  // Declared first so it is destroyed after the graphs if the destructor body is skipped.
+  TailPump tail;
   Impl(std::uint32_t r,std::uint32_t b,std::uint32_t capacity):rate(r),maxBlock(b),recordingCapacity(capacity){
     for(std::size_t i=0;i<maxInputLayout;++i){layout[i]=static_cast<std::uint8_t>(i);controlLayout[i]=layout[i];}
   }
-  ~Impl(){pool.reset();Command c;
+  ~Impl(){tail.shutdown();pool.reset();Command c;
     const auto drop=[](Command& x){if(x.kind==Kind::Graph)delete x.graph;if(x.kind==Kind::Replace)delete x.runtime;};
     while(commands.pop(c))drop(c);
     if(deferred)drop(*deferred);

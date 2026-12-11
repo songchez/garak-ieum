@@ -15,6 +15,7 @@ pub mod dynamics;
 pub mod eq;
 pub mod guitar;
 pub mod modulation;
+mod nupc;
 pub mod reverb;
 
 use crate::Utility;
@@ -112,6 +113,10 @@ pub(crate) fn process_planar_settled<K: SettledFrame>(k: &mut K, left: &mut [f32
     }
 }
 
+/// Effects are already owned by a boxed track. The reverb variant is larger because its
+/// partition jobs are inline (the delay lines stay in caller storage); boxing it would add a
+/// heap hop on every sample.
+#[allow(clippy::large_enum_variant)]
 #[derive(Debug)]
 enum Inner<'a> {
     Delay(StudioDelay<'a>),
