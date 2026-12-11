@@ -438,6 +438,40 @@ mod tests {
         assert!(nupc::tail_late_jobs() > late_before, "the rack convolver did not queue a tail job");
     }
 
+    /// Offline has no callback budget, so each deferred partition runs in one shot. The mix is
+    /// still committed on the same sample as the spread path, and the samples match.
+    #[test]
+    fn offline_render_matches_the_spread_path() {
+        let _guard = tail_test_lock();
+        let sr = 48_000.0;
+        let len = ir_len(sr, 0);
+        let (mut l, mut r) = (vec![0.0f32; len], vec![0.0f32; len]);
+        let mut scratch = vec![0.0f32; ir_scratch_len(sr, 0)];
+        assert!(generate_ir(sr, 0, 1.0, &mut l, &mut r, &mut scratch));
+        let mut kernels = vec![0.0f32; kernel_len(len)];
+        assert!(prepare_kernels(&l, &r, len, &mut kernels));
+        let input: std::vec::Vec<f32> = (0..12_000).map(|i| if i % 500 == 0 { 0.5 } else { 0.0 }).collect();
+        let render = |offline: bool| {
+            nupc::tail_arm(false);
+            nupc::tail_barrier();
+            nupc::set_convolution_offline(offline);
+            let mut state = vec![0.0f32; nupc::StereoConvolver::state_len(len)];
+            let mut carver = Carver::new(&mut state);
+            let mut conv = nupc::StereoConvolver::new(len, &kernels, &mut carver);
+            assert!(carver.ok());
+            let mut out = std::vec::Vec::with_capacity(input.len() * 2);
+            for &x in &input {
+                out.push(conv.sample(x, 0));
+                out.push(conv.sample(x, 1));
+            }
+            out
+        };
+        let sliced = render(false);
+        let offline = render(true);
+        nupc::set_convolution_offline(false);
+        assert_eq!(sliced, offline);
+    }
+
     #[test]
     fn generated_ir_is_normalised() {
         let sr = 8000.0;

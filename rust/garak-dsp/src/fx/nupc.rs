@@ -1036,7 +1036,7 @@ impl<'a> Group<'a> {
         self.wait -= 1;
         if self.wait == 0 {
             self.finish();
-        } else if !self.worker {
+        } else if !self.worker && self.job.cur().phase < PH_READY {
             let _ = self.job.pump(self.quantum as usize);
         }
     }
@@ -1207,7 +1207,10 @@ impl<'a> Group<'a> {
         self.quantum = job_ops(n, count).div_ceil(slices).max(1) as u32;
         self.worker = try_publish(&self.job);
         if !self.worker {
-            let _ = self.job.pump(self.quantum as usize);
+            // Offline has no callback budget. Run the same butterflies in one shot; the mix
+            // still happens `slack` samples later, so the samples match the spread path.
+            let budget = if OFFLINE.load(Ordering::Relaxed) { usize::MAX } else { self.quantum as usize };
+            let _ = self.job.pump(budget);
         }
         self.wait = slack as u32;
     }
