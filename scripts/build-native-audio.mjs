@@ -176,7 +176,8 @@ async function main() {
     '-DGARAK_NLOHMANN_INCLUDE_DIR=' + path.join(paths.nlohmann, 'single_include'),
   ]
   // Omit the flag on the release path so CI configures the same way it did before this profile existed.
-  if (selection.dev) options.push('-DGARAK_RUST_PROFILE=' + selection.rustProfile)
+  // `dev` tells CMake to override release settings in this tree only. It is not a Cargo.toml profile.
+  if (selection.dev) options.push('-DGARAK_RUST_PROFILE=dev')
   if (process.platform === 'darwin') options.push('-DCMAKE_OSX_ARCHITECTURES=arm64')
   if (process.platform === 'win32') options.push('-A', 'x64')
   run(cmake, options)
