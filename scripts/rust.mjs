@@ -39,9 +39,13 @@ export const engineOutput = path.join(root, 'public', 'wasm', 'garak-engine.wasm
 // phaser/chorus and the ember-render path measured 512 -> 559.5 KiB raw (572897 bytes) and
 // 207 -> 219.9 KB gzip (219933 bytes) on the wasm-engine profile. Headroom to 580 KiB / 226 KB.
 // Non-uniform partitioned convolution (nupc) measured 592480 bytes raw (578.6 KiB, still under
-// 580 KiB) and gzip 226371 bytes, so the gzip budget is 227 KB.
-const ENGINE_BUDGET_BYTES = 580 * 1024
-const ENGINE_GZIP_BUDGET_BYTES = 227 * 1000
+// 580 KiB) and gzip 226371 bytes, so the gzip budget was 227 KB.
+// Raised from 580 KiB / 227 KB: the same-rate region fast path and the settled track fader
+// (the integer-frame copy loop, the fade/click boundary search, and the block gain loop) measured
+// 595273 bytes raw (581.3 KiB) and gzip 227876 bytes on the wasm-engine profile. Headroom to
+// 584 KiB / 229 KB.
+const ENGINE_BUDGET_BYTES = 584 * 1024
+const ENGINE_GZIP_BUDGET_BYTES = 229 * 1000
 
 function findCargo() {
   const exe = process.platform === 'win32' ? 'cargo.exe' : 'cargo'

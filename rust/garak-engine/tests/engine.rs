@@ -257,3 +257,85 @@ fn json_patch_merges_like_the_host() {
     let unknown = format!(r#"{{"revision":3,"header":{header},"order":["x"],"tracks":[]}}"#);
     assert!(c.patch_json(unknown.as_bytes(), &[]).is_err());
 }
+
+#[test]
+fn static_regions_and_faders_match_across_block_sizes() {
+    use garak_engine::plan::{AudioWindow, TrackPlan};
+
+    let rate = 48_000u32;
+    let length = 12_000i64;
+    let mono = PcmAsset {
+        sample_rate: rate,
+        channels: 1,
+        samples: (0..24_000).map(|i| ((i * 17) % 100) as f32 / 50.0 - 1.0).collect(),
+    };
+    let stereo = PcmAsset {
+        sample_rate: rate,
+        channels: 2,
+        samples: (0..48_000).map(|i| if i % 2 == 0 { 0.35 } else { -0.15 }).collect(),
+    };
+    let resampled = PcmAsset {
+        sample_rate: 44_100,
+        channels: 2,
+        samples: (0..40_000).map(|i| ((i % 23) as f32) / 23.0).collect(),
+    };
+    let window = |asset: &str,
+                  end: i64,
+                  source: f64,
+                  source_rate: f64,
+                  gain: f32,
+                  fade_in: i64,
+                  fade_out: i64,
+                  fade_in_curve: i32,
+                  fade_out_curve: i32|
+     -> AudioWindow {
+        AudioWindow {
+            id: 0,
+            asset_id: asset.into(),
+            start_frame: 0,
+            end_frame: end,
+            source_start_frame: source,
+            source_sample_rate: source_rate,
+            clip_offset_frames: 0,
+            clip_length_frames: end,
+            gain,
+            fade_in_frames: fade_in,
+            fade_out_frames: fade_out,
+            fade_in_curve,
+            fade_out_curve,
+            freeze: false,
+            tail_seconds: 0.0,
+        }
+    };
+    let mut shifted = window("mono", length, 4.25, 48_000.0, 1.0, 0, 0, 0, 0);
+    shifted.start_frame = 7_000;
+    shifted.end_frame = length;
+    shifted.clip_length_frames = length - 7_000;
+    let mut plan = Plan {
+        project_id: "static-hotpath".into(),
+        sample_rate: rate,
+        length_frames: length,
+        master_gain: 0.9,
+        ..Plan::default()
+    };
+    let mut mono_track = TrackPlan { id: "mono".into(), gain: 0.8, pan: 0.4, ..TrackPlan::default() };
+    mono_track.audio.push(window("mono", 8_000, 0.0, 48_000.0, 0.8, 1_000, 1_500, 1, 2));
+    mono_track.audio.push(shifted);
+    let mut center = TrackPlan { id: "center".into(), gain: 1.0, pan: 0.0, ..TrackPlan::default() };
+    center.audio.push(window("stereo", length, 0.0, 48_000.0, 1.0, 0, 0, 0, 0));
+    let mut wide = TrackPlan { id: "wide".into(), gain: 1.2, pan: -0.55, ..TrackPlan::default() };
+    wide.audio.push(window("slow", length, 0.0, 44_100.0, 1.1, 400, 800, 4, 3));
+    plan.tracks = vec![mono_track, center, wide];
+    let mut assets = BTreeMap::new();
+    assets.insert("mono".into(), Arc::new(mono));
+    assets.insert("stereo".into(), Arc::new(stereo));
+    assets.insert("slow".into(), Arc::new(resampled));
+    let reference = render_offline(&plan, &assets, 64).unwrap();
+    for block in [100u32, 192, 512, 4096] {
+        let other = render_offline(&plan, &assets, block).unwrap();
+        assert_eq!(other.samples.len(), reference.samples.len());
+        for (i, (x, y)) in other.samples.iter().zip(&reference.samples).enumerate() {
+            assert_eq!(x.to_bits(), y.to_bits(), "block {block} sample {i}");
+        }
+    }
+}
