@@ -50,16 +50,17 @@ endif()
 # A per-build target directory keeps CMake builds from clobbering `pnpm rust:*` outputs in
 # rust/target (dev tests, the wasm-engine profile, and `cargo build --release` without `--target`).
 # One shared directory would also serialize those cargo processes on a single file lock.
-# CI caches this tree at ${CMAKE_BINARY_DIR}/rust-target (rust.yml native-parity; desktop.yml
-# caches build/native-work, which contains it). Pointing CMake at rust/target would change that
-# cache layout and the host-triple split, so the directories stay separate.
+# CI caches this tree inside the CMake binary dir (rust.yml native-parity, desktop.yml's
+# build/native-work). Pointing CMake at rust/target would change that cache layout and the
+# host-triple split, so the directories stay separate.
 set(garak_rust_target_dir "${CMAKE_BINARY_DIR}/rust-target")
-# Empty profile is release: packaging, CI, rust.yml and `pnpm native:build`. Local `pnpm desktop:dev`
-# passes dev-native (rust/Cargo.toml). Audio-thread code is never built with the unoptimised dev profile.
+# Empty profile is release: packaging, CI, rust.yml and `pnpm native:build`. The release cargo
+# command below is written out in full, not assembled from a list: the Visual Studio generator
+# has to emit the same command line CI already links. Local `pnpm desktop:dev` passes dev-native
+# (rust/Cargo.toml). Audio-thread code is never built with the unoptimised dev profile.
 set(GARAK_RUST_PROFILE "" CACHE STRING "Cargo profile for garak-ffi. Empty means --release.")
 if(GARAK_RUST_PROFILE STREQUAL "")
   set(garak_rust_profile_dir "release")
-  set(garak_rust_cargo_args build --locked -p garak-ffi --release)
 else()
   if(NOT GARAK_RUST_PROFILE MATCHES "^[A-Za-z0-9][A-Za-z0-9_-]*$")
     message(FATAL_ERROR "GARAK_RUST_PROFILE '${GARAK_RUST_PROFILE}' is not a cargo profile name.")
@@ -72,7 +73,6 @@ else()
   else()
     set(garak_rust_profile_dir "${GARAK_RUST_PROFILE}")
   endif()
-  set(garak_rust_cargo_args build --locked -p garak-ffi --profile "${GARAK_RUST_PROFILE}")
 endif()
 set(garak_rust_lib "${garak_rust_target_dir}/${garak_rust_target}/${garak_rust_profile_dir}/${garak_rust_lib_name}")
 file(GLOB_RECURSE garak_rust_sources CONFIGURE_DEPENDS
@@ -83,15 +83,27 @@ set(garak_rust_manifests
   "${GARAK_RUST_ROOT}/garak-dsp/Cargo.toml" "${GARAK_RUST_ROOT}/garak-engine/Cargo.toml" "${GARAK_RUST_ROOT}/garak-ffi/Cargo.toml")
 
 message(STATUS "Rust render engine: ${garak_rust_target} profile ${garak_rust_profile_dir} via ${GARAK_CARGO}")
-add_custom_command(
-  OUTPUT "${garak_rust_lib}"
-  COMMAND "${CMAKE_COMMAND}" -E env "CARGO_TARGET_DIR=${garak_rust_target_dir}"
-          "${GARAK_CARGO}" ${garak_rust_cargo_args} --target ${garak_rust_target}
-  WORKING_DIRECTORY "${GARAK_RUST_ROOT}"
-  DEPENDS ${garak_rust_sources} ${garak_rust_manifests}
-  COMMENT "cargo build garak-ffi (${garak_rust_target})"
-  USES_TERMINAL
-  VERBATIM)
+if(GARAK_RUST_PROFILE STREQUAL "")
+  add_custom_command(
+    OUTPUT "${garak_rust_lib}"
+    COMMAND "${CMAKE_COMMAND}" -E env "CARGO_TARGET_DIR=${garak_rust_target_dir}"
+            "${GARAK_CARGO}" build --locked -p garak-ffi --release --target ${garak_rust_target}
+    WORKING_DIRECTORY "${GARAK_RUST_ROOT}"
+    DEPENDS ${garak_rust_sources} ${garak_rust_manifests}
+    COMMENT "cargo build garak-ffi (${garak_rust_target})"
+    USES_TERMINAL
+    VERBATIM)
+else()
+  add_custom_command(
+    OUTPUT "${garak_rust_lib}"
+    COMMAND "${CMAKE_COMMAND}" -E env "CARGO_TARGET_DIR=${garak_rust_target_dir}"
+            "${GARAK_CARGO}" build --locked -p garak-ffi --profile ${GARAK_RUST_PROFILE} --target ${garak_rust_target}
+    WORKING_DIRECTORY "${GARAK_RUST_ROOT}"
+    DEPENDS ${garak_rust_sources} ${garak_rust_manifests}
+    COMMENT "cargo build garak-ffi (${garak_rust_target} ${GARAK_RUST_PROFILE})"
+    USES_TERMINAL
+    VERBATIM)
+endif()
 add_custom_target(garak_rust_build DEPENDS "${garak_rust_lib}")
 
 add_library(garak_rust STATIC IMPORTED GLOBAL)

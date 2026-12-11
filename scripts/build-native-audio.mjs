@@ -150,8 +150,7 @@ async function main() {
   const { paths, archives } = await prepareNativeDependencies(cmake)
   const { coreOnly } = selection
   const options = [
-    '-S', path.join(root, 'native'), '-B', build, '-DCMAKE_BUILD_TYPE=Release', '-DCMAKE_INSTALL_PREFIX=' + output,
-    `-DGARAK_RUST_PROFILE=${selection.dev ? selection.rustProfile : ''}`,
+    '-S', path.join(root, 'native'), '-B', build, '-DCMAKE_BUILD_TYPE=Release',     '-DCMAKE_INSTALL_PREFIX=' + output,
     '-DGARAK_ENABLE_DEVICES=' + (desktop && !coreOnly ? 'ON' : 'OFF'),
     '-DGARAK_ENABLE_ASIO=' + (process.platform === 'win32' && !coreOnly ? 'ON' : 'OFF'),
     '-DGARAK_ENABLE_VST3=' + (coreOnly ? 'OFF' : 'ON'),
@@ -163,6 +162,8 @@ async function main() {
     '-DGARAK_ASIO_SDK_ROOT=' + paths.asio,
     '-DGARAK_NLOHMANN_INCLUDE_DIR=' + path.join(paths.nlohmann, 'single_include'),
   ]
+  // Omit the flag on the release path so CI configures the same way it did before this profile existed.
+  if (selection.dev) options.push('-DGARAK_RUST_PROFILE=' + selection.rustProfile)
   if (process.platform === 'darwin') options.push('-DCMAKE_OSX_ARCHITECTURES=arm64')
   if (process.platform === 'win32') options.push('-A', 'x64')
   run(cmake, options)
