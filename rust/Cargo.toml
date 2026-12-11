@@ -52,7 +52,8 @@ opt-level = 1
 [profile.dev.package.libm]
 opt-level = 1
 
-# Native staticlib (linked into C++) and the default for `pnpm rust:build`.
+# Native staticlib for packaging, CI and `pnpm native:build` / `pnpm rust:build`.
+# Local desktop iteration does not use this profile; see `dev-native` below.
 [profile.release]
 opt-level = 3
 lto = "thin"
@@ -60,6 +61,16 @@ codegen-units = 1
 panic = "abort"
 debug = false
 incremental = false
+
+# Local desktop loop only (`pnpm desktop:dev`, `native:build --dev`). Audio-thread code stays
+# optimised, but thin LTO and a single codegen unit are what make every Rust edit slow.
+# `panic = "abort"` is inherited so the C++ host's crash behaviour matches release.
+[profile.dev-native]
+inherits = "release"
+opt-level = 2
+lto = false
+codegen-units = 16
+incremental = true
 
 # Base of the browser engine module's profile below: full LTO + strip keep it small.
 [profile.wasm]

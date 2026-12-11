@@ -54,7 +54,7 @@ pnpm install --frozen-lockfile
 powershell -ExecutionPolicy Bypass -File scripts/setup-rust.ps1   # Windows
 sh scripts/setup-rust.sh                                          # macOS / Linux
 
-pnpm desktop:dev          # Rust 엔진·C++ 호스트·앱을 빌드하고 Electron 창 실행
+pnpm desktop:dev          # 로컬 반복: 빠른 네이티브 호스트와 화면을 빌드하고 Electron 창 실행
 pnpm desktop:build        # Windows x64 설치 파일(.exe)
 pnpm desktop:build:mac    # macOS arm64 DMG
 pnpm dev                  # 브라우저에서 실행 (AudioWorklet의 Rust 엔진)
