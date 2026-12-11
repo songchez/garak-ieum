@@ -112,8 +112,18 @@ async function inputsDigest(selection, cmake) {
   return hash.digest('hex')
 }
 
-function cargoEnvironment(selection) {
-  const env = { ...process.env }
+/**
+ * Release builds inherit the parent environment unchanged. Copying it and setting
+ * CARGO_BUILD_JOBS made the Windows MSVC link of garak-ffi crash native-engine, while the
+ * same commit's direct cmake build (no extra cargo env) passed. Dev builds opt into a
+ * copied environment so incremental compilation stays on, and an explicit
+ * GARAK_NATIVE_PARALLEL also caps cargo's jobs.
+ * Returns null when the caller should inherit process.env.
+ */
+export function nativeCargoEnvironment(selection, base = process.env) {
+  const capJobs = selection.dev || (base.GARAK_NATIVE_PARALLEL !== undefined && base.GARAK_NATIVE_PARALLEL !== '')
+  if (!capJobs) return null
+  const env = { ...base }
   if (!env.CARGO_BUILD_JOBS) env.CARGO_BUILD_JOBS = String(selection.parallel)
   // The dev-native profile sets incremental = true. Force it on so a leftover CARGO_INCREMENTAL=0
   // (rust.yml sets that for release builds) cannot turn the local loop back into a full rebuild.
@@ -131,7 +141,10 @@ async function main() {
   const ctest = process.env.CTEST || (path.isAbsolute(cmake) ? path.join(path.dirname(cmake), process.platform === 'win32' ? 'ctest.exe' : 'ctest') : 'ctest')
   const build = path.join(root, selection.workRelative)
   const output = path.join(root, 'build/native-audio')
-  const run = (command, values) => execFileSync(command, values, { cwd: root, stdio: 'inherit', windowsHide: true, env: cargoEnvironment(selection) })
+  const run = (command, values) => {
+    const env = nativeCargoEnvironment(selection)
+    execFileSync(command, values, { cwd: root, stdio: 'inherit', windowsHide: true, ...(env ? { env } : {}) })
+  }
   const executable = process.platform === 'win32' ? 'garak-audio-host.exe' : 'garak-audio-host'
   const stamp = path.join(output, '.garak-native-inputs')
   const digest = await inputsDigest(selection, cmake)

@@ -3,7 +3,7 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
 import {
-  NATIVE_DEV_PROFILE, NATIVE_JOB_MEMORY_BYTES, nativeBuildIdentity, nativeBuildParallelism, nativeReuseEnabled, nativeStampMatches, resolveNativeBuild,
+  NATIVE_DEV_PROFILE, NATIVE_JOB_MEMORY_BYTES, nativeBuildIdentity, nativeBuildParallelism, nativeCargoEnvironment, nativeReuseEnabled, nativeStampMatches, resolveNativeBuild,
 } from './build-native-audio.mjs'
 
 const root = fileURLToPath(new URL('..', import.meta.url))
@@ -59,6 +59,14 @@ describe('native build plan', () => {
     expect(nativeBuildParallelism({ env: { GARAK_NATIVE_PARALLEL: '12' }, cores: 2, totalMemory: 1 })).toBe(12)
     expect(() => nativeBuildParallelism({ env: { GARAK_NATIVE_PARALLEL: '0' }, cores: 4, totalMemory: 16 * GiB })).toThrow(/positive integer/)
     expect(() => resolveNativeBuild(['--fast'], {})).toThrow(/Usage/)
+  })
+
+  it('leaves the release cargo environment untouched', () => {
+    expect(nativeCargoEnvironment({ dev: false, parallel: 4 }, {})).toBe(null)
+    const dev = nativeCargoEnvironment({ dev: true, parallel: 8 }, {})
+    expect(dev).toMatchObject({ CARGO_BUILD_JOBS: '8', CARGO_INCREMENTAL: '1' })
+    expect(nativeCargoEnvironment({ dev: false, parallel: 3 }, { GARAK_NATIVE_PARALLEL: '3' })).toMatchObject({ CARGO_BUILD_JOBS: '3' })
+    expect(nativeCargoEnvironment({ dev: false, parallel: 3 }, { GARAK_NATIVE_PARALLEL: '3', CARGO_BUILD_JOBS: '2' }).CARGO_BUILD_JOBS).toBe('2')
   })
 })
 
