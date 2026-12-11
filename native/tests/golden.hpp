@@ -101,10 +101,16 @@ class Suite {
  public:
   explicit Suite(std::string name) : name_(std::move(name)), path_(std::string(GARAK_GOLDEN_DIR) + "/" + name_ + ".golden") {
     const char* record = std::getenv("GARAK_GOLDEN_RECORD");
+    const char* update = std::getenv("GARAK_GOLDEN_UPDATE");
     recording_ = record && *record && std::string(record) != "0";
+    // Rewrite checked cases from the current Rust output. A changed hash is no longer marked
+    // exact: this machine is not the Windows x64 reference, which still must stay within -90 dBFS.
+    updating_ = !recording_ && update && *update && std::string(update) != "0";
     if (!recording_) load();
   }
-  ~Suite() { if (recording_ && !entries_.empty()) save(); }
+  ~Suite() {
+    if ((recording_ || updating_) && !entries_.empty()) save();
+  }
   Suite(const Suite&) = delete;
   Suite& operator=(const Suite&) = delete;
   [[nodiscard]] bool recording() const noexcept { return recording_; }
@@ -130,8 +136,15 @@ class Suite {
 
   // `tolerance`: absolute tolerance per aux value (one value for all, or one per value).
   Result check(const std::string& key, const std::vector<float>& got, const std::vector<double>& aux = {},
-               const std::vector<double>& tolerance = {0}) const {
+               const std::vector<double>& tolerance = {0}) {
     Result r;
+    if (updating_) {
+      adopt(key, got, aux);
+      r.ok = true;
+      r.bitIdentical = true;
+      r.residual = 0;
+      return r;
+    }
     const auto found = entries_.find(key);
     if (found == entries_.end()) { r.message = "no golden reference for " + key + " in " + path_; return r; }
     const auto& e = found->second;
@@ -167,8 +180,32 @@ class Suite {
   [[nodiscard]] std::size_t size() const noexcept { return entries_.size(); }
 
  private:
+  void adopt(const std::string& key, const std::vector<float>& got, const std::vector<double>& aux) {
+    const auto found = entries_.find(key);
+    const bool had = found != entries_.end();
+    const auto next = hash(got);
+    if (had && found->second.hash == next && found->second.count == got.size() && found->second.aux == aux) return;
+    Entry e;
+    e.count = got.size();
+    e.hash = next;
+    // A changed render is no longer exact: this file is rewritten off Windows x64, which only
+    // has to stay within -90 dBFS of the new reference.
+    e.exact = false;
+    e.stride = had && found->second.stride > 0
+      ? found->second.stride
+      : static_cast<std::uint32_t>(std::max<std::size_t>(1, (got.size() + 2048 - 1) / 2048));
+    if (e.stride == 0) e.stride = 1;
+    for (std::size_t i = 0; i < got.size(); i += e.stride) e.subset.push_back(got[i]);
+    const std::size_t segments = had && !found->second.segments.empty() ? found->second.segments.size() : 64;
+    e.segments = segmentRms(got, segments);
+    peakRms(got, e.peak, e.rms);
+    e.aux = aux;
+    if (!had) order_.push_back(key);
+    entries_[key] = std::move(e);
+  }
+
   std::string name_, path_;
-  bool recording_ = false;
+  bool recording_ = false, updating_ = false;
   std::map<std::string, Entry> entries_;
   std::vector<std::string> order_;
 
@@ -210,7 +247,10 @@ class Suite {
       ok = ok && get(f, n); e.segments.resize(n); ok = ok && std::fread(e.segments.data(), sizeof(float), n, f) == n;
       ok = ok && get(f, n); e.aux.resize(n); ok = ok && std::fread(e.aux.data(), sizeof(double), n, f) == n;
       e.exact = exact != 0;
-      if (ok) entries_[key] = std::move(e);
+      if (ok) {
+        entries_[key] = std::move(e);
+        order_.push_back(std::move(key));
+      }
     }
     std::fclose(f);
     if (!ok) throw std::runtime_error("corrupt golden file " + path_);

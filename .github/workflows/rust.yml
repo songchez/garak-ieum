@@ -199,8 +199,8 @@ jobs:
         run: ctest --test-dir build/native-rust -C Release -R native-rust-engine-instruments --output-on-failure
 
       # IEUM WAVE, rendered only by the Rust engine since 0.3.3 (docs/IEUM_WAVE.md): against golden renders of the
-      # removed C++ synth (bit-identical on Windows x86-64, <= -90 dBFS elsewhere), and through RenderEngine as the
-      # shell (onsets, partitions, live/audition notes, held-note patches, table crossfades, validation, allocations).
+      # removed C++ synth (<= -90 dBFS; the reverb return is no longer bit-identical to that capture), and through
+      # RenderEngine as the shell (onsets, partitions, live/audition notes, held-note patches, table crossfades).
       - name: Run the IEUM WAVE golden and host tests
         run: ctest --test-dir build/native-rust -C Release -R "native-rust-wave-golden|native-wavetable-host" --output-on-failure
 

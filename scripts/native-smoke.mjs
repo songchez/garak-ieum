@@ -285,7 +285,7 @@ try {
     const knob = await service.request('project.patch', { revision: 32, header, order: ['keys', 'dense'], tracks: [{ ...light, gain: .3, inserts: [{ ...light.inserts[0], params: { amount: .5 } }] }] })
     assert.equal(knob.applied, 'diff')
     const edited = notes.map(n => n.id === 70 ? { ...n, pitch: 90 } : n)
-    const edit = await service.request('project.patch', { revision: 33, header, order: ['keys', 'dense'], tracks: [{ ...light, gain: .3, inserts: [{ ...light.inserts[0], params: { amount: .5 } }], notesBinary: { offset: 0, count: edited.length } }], binary: encode(edited) })
+    const edit = await service.request('project.patch', { revision: 33, awaitApplied: true, header, order: ['keys', 'dense'], tracks: [{ ...light, gain: .3, inserts: [{ ...light.inserts[0], params: { amount: .5 } }], notesBinary: { offset: 0, count: edited.length } }], binary: encode(edited) })
     assert.equal(edit.applied, 'tracks'); assert.equal(edit.replacedTracks, 1)
     await assert.rejects(service.request('project.patch', { revision: 34, header, order: ['keys', 'missing'], tracks: [] }), /unknown track/)
     await assert.rejects(service.request('project.patch', { revision: 34, header, order: ['keys', 'dense'], tracks: [{ ...light, notesBinary: { offset: 0, count: 81 } }], binary: encode(notes) }), /exceeds the request frame/)

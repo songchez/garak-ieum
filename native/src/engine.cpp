@@ -14,11 +14,23 @@
 #include <cstdio>
 #include <cstdlib>
 #include <limits>
+#include <mutex>
 #include <set>
 #include <stdexcept>
 #include <string_view>
+#include <chrono>
 #include <thread>
 #include <tuple>
+#if defined(_WIN32)
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+#elif defined(__APPLE__)
+#include <pthread/qos.h>
+#else
+#include <sys/resource.h>
+#endif
 #include <type_traits>
 #include <unordered_map>
 #include <utility>
@@ -28,6 +40,84 @@
 
 namespace garak {
 namespace {
+extern "C" {
+void garak_rs_reverb_tail_arm(int on);
+int garak_rs_reverb_tail_pump(void);
+// Drops queued tail jobs and waits until the worker is outside one. Call before freeing reverbs.
+void garak_rs_reverb_tail_barrier(void);
+}
+
+// Large reverb partitions run here, below the device callback (TIME_CRITICAL / time-constraint).
+// One process-wide queue and one consumer: every nupc convolver (insert/return Reverb and each
+// guitar-rack RigReverb) publishes to that queue. The queue is multi-producer single-consumer, so
+// a second engine must share this thread rather than start another — two consumers corrupt the
+// queue and the BUSY flag, and the next free of a reverb runs a job into freed memory.
+struct TailPump {
+  bool live = false;
+  static void prioritise() noexcept {
+#if defined(_WIN32)
+    // Below THREAD_PRIORITY_TIME_CRITICAL, which the device callback uses.
+    SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_HIGHEST);
+#elif defined(__APPLE__)
+    // Below the IOProc's time-constraint policy.
+    pthread_set_qos_class_self_np(QOS_CLASS_USER_INITIATED, 0);
+#else
+    // Slightly below a normal-priority thread. A realtime audio callback still preempts this.
+    setpriority(PRIO_PROCESS, 0, 1);
+#endif
+  }
+  struct Shared {
+    std::mutex mu;
+    std::thread thread;
+    std::atomic<bool> stop{false};
+    int users = 0;
+  };
+  static Shared& shared() {
+    static Shared s;
+    return s;
+  }
+  static void acquire() {
+    auto& s = shared();
+    std::lock_guard lock(s.mu);
+    if (s.users++ == 0) {
+      s.stop.store(false, std::memory_order_release);
+      s.thread = std::thread([&s] {
+        prioritise();
+        while (!s.stop.load(std::memory_order_acquire)) {
+          if (!garak_rs_reverb_tail_pump()) std::this_thread::sleep_for(std::chrono::microseconds(100));
+        }
+      });
+      garak_rs_reverb_tail_arm(1);
+    }
+  }
+  // The worker must be outside every job before the caller frees this engine's reverbs.
+  // Draining the queue leaves surviving engines' jobs QUEUED; their audio threads finish
+  // those same steps inline.
+  static void release() {
+    auto& s = shared();
+    std::lock_guard lock(s.mu);
+    if (s.users <= 0) return;
+    if (--s.users == 0) {
+      garak_rs_reverb_tail_arm(0);
+      garak_rs_reverb_tail_barrier();
+      s.stop.store(true, std::memory_order_release);
+      if (s.thread.joinable()) s.thread.join();
+    } else {
+      garak_rs_reverb_tail_barrier();
+    }
+  }
+  TailPump() { acquire(); live = true; }
+  void shutdown() noexcept {
+    if (!live) return;
+    live = false;
+    // Barrier runs before this returns, so a join failure must not be swallowed: the
+    // caller frees the reverbs next, and a still-running worker would use them.
+    release();
+  }
+  ~TailPump() { shutdown(); }
+};
+
+
 constexpr std::size_t maxVoices = 128, maxPluginEvents = 2048;
 constexpr std::int64_t unlimitedFrame = std::numeric_limits<std::int64_t>::max() / 4;
 constexpr double pi = 3.14159265358979323846264338327950288;
@@ -917,10 +1007,12 @@ struct RenderEngine::Impl {
     std::int64_t position=0;std::uint32_t count=0,cursor=0,channels=0;bool playing=false;
   } block;
 
+  // Declared first so it is destroyed after the graphs if the destructor body is skipped.
+  TailPump tail;
   Impl(std::uint32_t r,std::uint32_t b,std::uint32_t capacity):rate(r),maxBlock(b),recordingCapacity(capacity){
     for(std::size_t i=0;i<maxInputLayout;++i){layout[i]=static_cast<std::uint8_t>(i);controlLayout[i]=layout[i];}
   }
-  ~Impl(){pool.reset();Command c;
+  ~Impl(){tail.shutdown();pool.reset();Command c;
     const auto drop=[](Command& x){if(x.kind==Kind::Graph)delete x.graph;if(x.kind==Kind::Replace)delete x.runtime;};
     while(commands.pop(c))drop(c);
     if(deferred)drop(*deferred);

@@ -1,11 +1,24 @@
-//! Convolution reverb: the former C++ DSP (0.3.2) `impulse`, `Fft`, `ConvolutionGroup`, `Convolver`,
-//! `Reverb`. The impulse response is synthesised exactly like the C++ (and
-//! src/devices/effects/reverb.ts `reverbImpulse`), so a precomputed / cached IR from either side can
-//! be handed in instead (`prepare_kernels` takes any IR of `ir_len` frames).
+//! Convolution reverb. The impulse response is synthesised exactly like the former C++ DSP
+//! (`impulse`) and `src/devices/effects/reverb.ts` `reverbImpulse`, so a precomputed or cached IR
+//! can be handed to [`prepare_kernels`].
+//!
+//! Partitioning is non-uniform (Gardner / Wefers, [`super::nupc`]): a 128-frame direct head, then
+//! FFT segments at 128, 256, 512, 1024, 2048 and a 4096-frame tail. Nothing is delayed past its
+//! impulse offset, so the effect reports 0 frames to PDC. Large partitions are spread across the
+//! samples before they are needed; the desktop host may run those same steps on a background
+//! thread. Web, offline and the fallback path stay on the audio thread and match the worker bit
+//! for bit.
 //!
 //! Memory: everything lives in caller storage. The *kernel* storage (FFT'd IR partitions + twiddle
 //! tables) is immutable after `prepare_kernels` and may be shared by reverbs using the same IR; the
 //! *state* storage (input history, overlap buffers, pre-delay) belongs to one reverb.
+
+use super::nupc::{self, HEAD};
+
+pub(crate) use super::nupc::StereoConvolver;
+pub use super::nupc::{
+    set_convolution_offline, tail_arm, tail_barrier, tail_late_jobs, tail_pump, tail_reset_stats,
+};
 
 use super::Kernel;
 use crate::biquad::{Biquad, FilterType};
@@ -119,101 +132,9 @@ pub fn generate_ir(
     true
 }
 
-type C32 = [f32; 2];
-
-#[inline]
-fn cmul(a: C32, b: C32) -> C32 {
-    [a[0] * b[0] - a[1] * b[1], a[0] * b[1] + a[1] * b[0]]
-}
-
-/// Radix-2 FFT of `n = roots.len() * 2` points (the former C++ DSP (0.3.2) `Fft::run`).
-fn fft(data: &mut [C32], roots: &[C32], inverse: bool) {
-    let n = data.len();
-    if n < 2 || !n.is_power_of_two() {
-        return;
-    }
-    let bits = n.trailing_zeros();
-    for i in 0..n {
-        let j = (i as u32).reverse_bits().wrapping_shr(32 - bits) as usize;
-        if j > i && j < n {
-            data.swap(i, j);
-        }
-    }
-    let mut len = 2;
-    while len <= n {
-        let half = len / 2;
-        let stride = n / len;
-        for chunk in data.chunks_exact_mut(len) {
-            let (even, odd) = chunk.split_at_mut(half);
-            for ((e, o), root) in even.iter_mut().zip(odd.iter_mut()).zip(roots.iter().step_by(stride)) {
-                let root = if inverse { [root[0], -root[1]] } else { *root };
-                let odd_v = cmul(*o, root);
-                let even_v = *e;
-                *e = [even_v[0] + odd_v[0], even_v[1] + odd_v[1]];
-                *o = [even_v[0] - odd_v[0], even_v[1] - odd_v[1]];
-            }
-        }
-        len <<= 1;
-    }
-    if inverse {
-        let scale = n as f32;
-        for x in data {
-            x[0] /= scale;
-            x[1] /= scale;
-        }
-    }
-}
-
-/// One uniformly partitioned FFT convolution group: IR frames `[offset, offset + len)` in
-/// partitions of `block`, output scheduled `base` frames after the input (no added latency).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct GroupSpec {
-    offset: usize,
-    len: usize,
-    base: usize,
-    block: usize,
-    count: usize,
-}
-
-impl GroupSpec {
-    const fn n(&self) -> usize {
-        self.block * 2
-    }
-    const fn kernel_floats(&self) -> usize {
-        self.n() + self.count * self.n() * 2
-    }
-    const fn output_len(&self) -> usize {
-        self.base + 3 * self.block
-    }
-    const fn state_floats(&self) -> usize {
-        self.count * self.n() * 2 + self.count + 4 * self.n() + 2 * self.output_len()
-    }
-}
-
-const HEAD: usize = 64;
-
-/// the former C++ DSP (0.3.2) `Convolver`: 64-tap direct head, then groups at 64 / 512 / 4096 frames.
-fn group_specs(ir_len: usize) -> [Option<GroupSpec>; 3] {
-    let make = |offset: usize, max: usize, block: usize| {
-        (ir_len > offset).then(|| {
-            let len = (ir_len - offset).min(max);
-            GroupSpec { offset, len, base: offset, block, count: len.div_ceil(block) }
-        })
-    };
-    [make(64, 448, 64), make(512, 3584, 512), make(4096, usize::MAX, 2048)]
-}
-
-fn channel_kernel_floats(ir_len: usize) -> usize {
-    HEAD + group_specs(ir_len).iter().flatten().map(GroupSpec::kernel_floats).sum::<usize>()
-}
-
-fn channel_state_floats(ir_len: usize) -> usize {
-    group_specs(ir_len).iter().flatten().map(GroupSpec::state_floats).sum()
-}
-
 /// Kernel storage floats (both channels) for an IR of `ir_len` frames.
 pub fn kernel_len(ir_len: usize) -> usize {
-    2 * channel_kernel_floats(ir_len)
+    2 * nupc::channel_kernel_floats(ir_len)
 }
 
 fn predelay_frames(sample_rate: f64) -> usize {
@@ -222,14 +143,14 @@ fn predelay_frames(sample_rate: f64) -> usize {
 
 /// State storage floats of one reverb.
 pub fn state_len(sample_rate: f64, ir_len: usize) -> usize {
-    2 * channel_state_floats(ir_len) + DelayLine::len_for(predelay_frames(sample_rate))
+    2 * nupc::channel_state_floats(ir_len) + DelayLine::len_for(predelay_frames(sample_rate))
 }
 
 /// FFTs the IR partitions and twiddles into `out` (`kernel_len(ir_len)` floats). Control thread
 /// only (this is the reverb's heavy initialisation). False when a buffer is too short.
 pub fn prepare_kernels(left: &[f32], right: &[f32], ir_len: usize, out: &mut [f32]) -> bool {
     let (Some(left), Some(right)) = (left.get(..ir_len), right.get(..ir_len)) else { return false };
-    let per = channel_kernel_floats(ir_len);
+    let per = nupc::channel_kernel_floats(ir_len);
     let Some((out_l, rest)) = out.split_at_mut_checked(per) else { return false };
     let Some(out_r) = rest.get_mut(..per) else { return false };
     for (ir, out) in [(left, out_l), (right, out_r)] {
@@ -238,7 +159,7 @@ pub fn prepare_kernels(left: &[f32], right: &[f32], ir_len: usize, out: &mut [f3
         for (h, x) in head.iter_mut().zip(ir) {
             *h = *x;
         }
-        for g in group_specs(ir_len).into_iter().flatten() {
+        for g in nupc::group_specs(ir_len).into_iter().flatten() {
             let n = g.n();
             let Some((region, tail)) = core::mem::take(&mut rest).split_at_mut_checked(g.kernel_floats())
             else {
@@ -257,295 +178,17 @@ pub fn prepare_kernels(left: &[f32], right: &[f32], ir_len: usize, out: &mut [f3
                     let source = if i < g.block { segment.get(p * g.block + i).copied() } else { None };
                     *k = [source.unwrap_or(0.0), 0.0];
                 }
-                fft(kernel, roots, false);
+                nupc::fft(kernel, roots, false);
             }
         }
     }
     true
 }
 
-const STAMP_LIMIT: u32 = 1 << 24;
-
-#[derive(Debug)]
-struct Group<'a> {
-    spec: GroupSpec,
-    roots: &'a [C32],
-    kernels: &'a [C32],
-    history: &'a mut [C32],
-    history_generation: &'a mut [f32],
-    input: &'a mut [C32],
-    sum: &'a mut [C32],
-    output: &'a mut [f32],
-    output_generation: &'a mut [f32],
-    input_fill: usize,
-    history_write: usize,
-    output_read: usize,
-    generation: u32,
-}
-
-fn take_complex<'a>(carver: &mut Carver<'a>, n: usize) -> &'a mut [C32] {
-    carver.take(n * 2).as_chunks_mut::<2>().0
-}
-
-impl<'a> Group<'a> {
-    fn new(spec: GroupSpec, kernel_region: &'a [f32], carver: &mut Carver<'a>) -> Self {
-        let n = spec.n();
-        let (roots, kernels) = kernel_region.split_at(n.min(kernel_region.len()));
-        Self {
-            spec,
-            roots: roots.as_chunks::<2>().0,
-            kernels: kernels.as_chunks::<2>().0,
-            history: take_complex(carver, spec.count * n),
-            history_generation: carver.take(spec.count),
-            input: take_complex(carver, n),
-            sum: take_complex(carver, n),
-            output: carver.take(spec.output_len()),
-            output_generation: carver.take(spec.output_len()),
-            input_fill: 0,
-            history_write: 0,
-            output_read: 0,
-            generation: 1,
-        }
-    }
-
-    #[inline(always)]
-    fn sample(&mut self, x: f32) -> f32 {
-        let GroupSpec { block, base, count, .. } = self.spec;
-        let n = self.spec.n();
-        let size = self.output.len();
-        if size == 0 || count == 0 {
-            return 0.0;
-        }
-        let g = self.generation as f32;
-        let read = self.output_read;
-        let result = match (self.output_generation.get_mut(read), self.output.get(read)) {
-            (Some(stamp), Some(value)) => {
-                let r = if *stamp == g { *value } else { 0.0 };
-                *stamp = 0.0;
-                r
-            }
-            _ => 0.0,
-        };
-        if let Some(slot) = self.input.get_mut(self.input_fill) {
-            *slot = [x, 0.0];
-        }
-        self.input_fill += 1;
-        if self.input_fill == block {
-            if let Some(upper) = self.input.get_mut(block..) {
-                upper.fill([0.0, 0.0]);
-            }
-            fft(self.input, self.roots, false);
-            let hw = self.history_write;
-            if let Some(dest) = self.history.get_mut(hw * n..hw * n + n) {
-                dest.copy_from_slice(self.input);
-            }
-            if let Some(stamp) = self.history_generation.get_mut(hw) {
-                *stamp = g;
-            }
-            self.sum.fill([0.0, 0.0]);
-            for p in 0..count {
-                let slot = (hw + count - p) % count;
-                if self.history_generation.get(slot).copied() != Some(g) {
-                    continue;
-                }
-                let (Some(xs), Some(hs)) =
-                    (self.history.get(slot * n..slot * n + n), self.kernels.get(p * n..p * n + n))
-                else {
-                    continue;
-                };
-                for ((s, x), h) in self.sum.iter_mut().zip(xs).zip(hs) {
-                    let m = cmul(*x, *h);
-                    s[0] += m[0];
-                    s[1] += m[1];
-                }
-            }
-            fft(self.sum, self.roots, true);
-            let start = (read + 1 + base - block) % size;
-            for (j, s) in self.sum.iter().enumerate() {
-                let slot = (start + j) % size;
-                if let (Some(stamp), Some(out)) =
-                    (self.output_generation.get_mut(slot), self.output.get_mut(slot))
-                {
-                    if *stamp != g {
-                        *out = 0.0;
-                        *stamp = g;
-                    }
-                    *out += s[0];
-                }
-            }
-            self.history_write = (hw + 1) % count;
-            self.input_fill = 0;
-        }
-        self.output_read = (read + 1) % size;
-        result
-    }
-
-    fn reset(&mut self) {
-        self.generation += 1;
-        if self.generation >= STAMP_LIMIT {
-            self.history_generation.fill(0.0);
-            self.output_generation.fill(0.0);
-            self.generation = 1;
-        }
-        self.input_fill = 0;
-        self.history_write = 0;
-        self.output_read = 0;
-    }
-
-    fn counters_from(&mut self, p: &Group<'_>) {
-        self.input_fill = p.input_fill;
-        self.history_write = p.history_write;
-        self.output_read = p.output_read;
-        self.generation = p.generation;
-    }
-
-    fn swap_with(&mut self, p: &mut Group<'a>) {
-        core::mem::swap(&mut self.history, &mut p.history);
-        core::mem::swap(&mut self.history_generation, &mut p.history_generation);
-        core::mem::swap(&mut self.input, &mut p.input);
-        core::mem::swap(&mut self.sum, &mut p.sum);
-        core::mem::swap(&mut self.output, &mut p.output);
-        core::mem::swap(&mut self.output_generation, &mut p.output_generation);
-        core::mem::swap(&mut self.input_fill, &mut p.input_fill);
-        core::mem::swap(&mut self.history_write, &mut p.history_write);
-        core::mem::swap(&mut self.output_read, &mut p.output_read);
-        core::mem::swap(&mut self.generation, &mut p.generation);
-    }
-
-    fn copy_from(&mut self, p: &Group<'_>) {
-        self.history.copy_from_slice(p.history);
-        self.history_generation.copy_from_slice(p.history_generation);
-        self.input.copy_from_slice(p.input);
-        self.output.copy_from_slice(p.output);
-        self.output_generation.copy_from_slice(p.output_generation);
-        self.counters_from(p);
-    }
-}
-
-#[derive(Debug)]
-struct Convolver<'a> {
-    head: [f32; HEAD],
-    history: [f32; HEAD],
-    write: usize,
-    groups: [Option<Group<'a>>; 3],
-}
-
-impl<'a> Convolver<'a> {
-    fn new(ir_len: usize, kernels: &'a [f32], carver: &mut Carver<'a>) -> Self {
-        let mut head = [0.0; HEAD];
-        let (h, mut rest) = kernels.split_at(HEAD.min(kernels.len()));
-        for (d, s) in head.iter_mut().zip(h) {
-            *d = *s;
-        }
-        let specs = group_specs(ir_len);
-        let mut groups = [None, None, None];
-        for (slot, spec) in groups.iter_mut().zip(specs) {
-            if let Some(spec) = spec {
-                let (region, tail) = rest.split_at(spec.kernel_floats().min(rest.len()));
-                rest = tail;
-                *slot = Some(Group::new(spec, region, carver));
-            }
-        }
-        Self { head, history: [0.0; HEAD], write: 0, groups }
-    }
-
-    #[inline(always)]
-    fn sample(&mut self, x: f32) -> f32 {
-        let w = self.write;
-        if let Some(slot) = self.history.get_mut(w) {
-            *slot = x;
-        }
-        // history[(write + 64 - i) % 64] for i = 0..64: newest first.
-        let (upto, after) = self.history.split_at(w + 1);
-        let mut out = 0.0f64;
-        for (h, s) in self.head.iter().zip(upto.iter().rev().chain(after.iter().rev())) {
-            out += f64::from(h * s);
-        }
-        self.write = (w + 1) % HEAD;
-        for g in self.groups.iter_mut().flatten() {
-            out += f64::from(g.sample(x));
-        }
-        out as f32
-    }
-
-    fn reset(&mut self) {
-        self.history = [0.0; HEAD];
-        self.write = 0;
-        for g in self.groups.iter_mut().flatten() {
-            g.reset();
-        }
-    }
-
-    fn same_layout(&self, p: &Convolver<'_>) -> bool {
-        self.groups
-            .iter()
-            .zip(p.groups.iter())
-            .all(|(a, b)| a.as_ref().map(|g| g.spec) == b.as_ref().map(|g| g.spec))
-    }
-
-    /// `Convolver::takeStateFrom` (only when the group layout matches). `whole`: swap the state
-    /// views (the owner then swaps the storage), else copy.
-    fn take_state_from(&mut self, pc: &mut Convolver<'a>, whole: bool) {
-        let groups_match = self.groups.iter().flatten().count() == pc.groups.iter().flatten().count();
-        if !groups_match {
-            return;
-        }
-        self.history = pc.history;
-        self.write = pc.write;
-        for (g, pg) in self.groups.iter_mut().zip(pc.groups.iter_mut()) {
-            if let (Some(g), Some(pg)) = (g, pg)
-                && g.spec.block == pg.spec.block
-                && g.spec.base == pg.spec.base
-                && g.spec.count == pg.spec.count
-            {
-                if whole { g.swap_with(pg) } else { g.copy_from(pg) }
-            }
-        }
-    }
-}
-
-/// A reverb's two convolvers without its pre-delay, filters and mix (the guitar rig's plate,
-/// the former C++ DSP (0.3.2) `RigReverb`). Kernels from `prepare_kernels`, state from the caller's storage.
-#[derive(Debug)]
-pub(crate) struct StereoConvolver<'a> {
-    channels: [Convolver<'a>; 2],
-}
-
-impl<'a> StereoConvolver<'a> {
-    /// State floats of both channels for an IR of `ir_len` frames.
-    pub(crate) fn state_len(ir_len: usize) -> usize {
-        2 * channel_state_floats(ir_len)
-    }
-
-    pub(crate) fn new(ir_len: usize, kernels: &'a [f32], carver: &mut Carver<'a>) -> Self {
-        let per = channel_kernel_floats(ir_len);
-        let (kl, rest) = kernels.split_at(per.min(kernels.len()));
-        let kr = rest.get(..per).unwrap_or(&[]);
-        Self { channels: [Convolver::new(ir_len, kl, carver), Convolver::new(ir_len, kr, carver)] }
-    }
-
-    #[inline(always)]
-    pub(crate) fn sample(&mut self, x: f32, channel: usize) -> f32 {
-        let [l, r] = &mut self.channels;
-        if channel == 0 { l.sample(x) } else { r.sample(x) }
-    }
-
-    pub(crate) fn reset(&mut self) {
-        for c in &mut self.channels {
-            c.reset();
-        }
-    }
-
-    pub(crate) fn same_layout(&self, p: &StereoConvolver<'_>) -> bool {
-        self.channels.iter().zip(p.channels.iter()).all(|(a, b)| a.same_layout(b))
-    }
-
-    /// Both channels' `Convolver::takeStateFrom`; `whole` as for the reverb.
-    pub(crate) fn take_state_from(&mut self, p: &mut StereoConvolver<'a>, whole: bool) {
-        for (c, pc) in self.channels.iter_mut().zip(p.channels.iter_mut()) {
-            c.take_state_from(pc, whole);
-        }
-    }
+/// No samples of algorithmic delay: the direct head covers the start of the impulse and every
+/// FFT segment is aligned to its offset. PDC should report 0.
+pub fn convolution_latency_frames() -> u32 {
+    0
 }
 
 /// Convolution reverb with pre-delay, tone low-pass and optional low cut. Size, type and
@@ -553,7 +196,7 @@ impl<'a> StereoConvolver<'a> {
 #[derive(Debug)]
 pub struct Reverb<'a> {
     sample_rate: f64,
-    channels: [Convolver<'a>; 2],
+    channels: [nupc::Convolver<'a>; 2],
     tone: Biquad,
     highpass: Biquad,
     wet: f64,
@@ -574,10 +217,10 @@ impl<'a> Reverb<'a> {
         ir_len: usize,
         carver: &mut Carver<'a>,
     ) -> Self {
-        let per = channel_kernel_floats(ir_len);
+        let per = nupc::channel_kernel_floats(ir_len);
         let (kl, rest) = kernels.split_at(per.min(kernels.len()));
         let kr = rest.get(..per).unwrap_or(&[]);
-        let channels = [Convolver::new(ir_len, kl, carver), Convolver::new(ir_len, kr, carver)];
+        let channels = [nupc::Convolver::new(ir_len, kl, carver), nupc::Convolver::new(ir_len, kr, carver)];
         let predelay = DelayLine::new(carver, predelay_frames(sample_rate));
         let (short, _, long, _) = spec(space_of(p.get(TYPE)));
         let mut s = Self {
@@ -665,77 +308,168 @@ impl Kernel for Reverb<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::{Mutex, MutexGuard};
     use std::vec;
 
-    #[test]
-    fn fft_round_trips() {
-        let n = 16;
-        let mut roots = vec![[0.0f32; 2]; n / 2];
-        for (i, r) in roots.iter_mut().enumerate() {
-            let theta = (-2.0 * PI * i as f64 / n as f64) as f32;
-            *r = [math::cosf(theta), math::sinf(theta)];
-        }
-        let original: std::vec::Vec<C32> = (0..n).map(|i| [i as f32 * 0.1 - 0.4, 0.0]).collect();
-        let mut data = original.clone();
-        fft(&mut data, &roots, false);
-        // DC bin = sum.
-        let sum: f32 = original.iter().map(|c| c[0]).sum();
-        assert!((data[0][0] - sum).abs() < 1e-5);
-        fft(&mut data, &roots, true);
-        for (a, b) in data.iter().zip(&original) {
-            assert!((a[0] - b[0]).abs() < 1e-5 && a[1].abs() < 1e-5);
-        }
+    /// The tail queue, arm flag and late counter are process-global. These tests must not overlap.
+    fn tail_test_lock() -> MutexGuard<'static, ()> {
+        static LOCK: Mutex<()> = Mutex::new(());
+        LOCK.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
     #[test]
-    fn convolver_matches_direct_convolution() {
-        // A short IR spanning the head and the first two groups.
-        let ir_len: usize = 1200;
-        let ir: std::vec::Vec<f32> =
-            (0..ir_len).map(|i| math::sinf(i as f32 * 0.37) * 0.999f32.powi(i as i32)).collect();
-        let mut kernels = vec![0.0f32; kernel_len(ir_len)];
-        assert!(prepare_kernels(&ir, &ir, ir_len, &mut kernels));
-        let mut state = vec![0.0f32; 2 * channel_state_floats(ir_len)];
+    fn convolution_reports_no_latency() {
+        assert_eq!(convolution_latency_frames(), 0);
+        let sr = 48_000.0;
+        let len = ir_len(sr, 2);
+        let (mut l, mut r) = (vec![0.0f32; len], vec![0.0f32; len]);
+        let mut scratch = vec![0.0f32; ir_scratch_len(sr, 2)];
+        assert!(generate_ir(sr, 2, 1.0, &mut l, &mut r, &mut scratch));
+        let mut kernels = vec![0.0f32; kernel_len(len)];
+        assert!(prepare_kernels(&l, &r, len, &mut kernels));
+        let mut state = vec![0.0f32; state_len(sr, len)];
+        let params = crate::params::ParamSet::from_values(
+            crate::params::EffectKind::Reverb,
+            &[0.4, 1.0, 8000.0, 2.0, 0.0, 80.0, 1.0],
+        );
         let mut carver = Carver::new(&mut state);
-        let mut conv = Convolver::new(ir_len, &kernels[..channel_kernel_floats(ir_len)], &mut carver);
+        let rev = Reverb::new(sr, &params, &kernels, len, &mut carver);
         assert!(carver.ok());
-        let input: std::vec::Vec<f32> = (0..3000).map(|i| if i % 97 == 0 { 1.0 } else { 0.0 }).collect();
-        let mut worst = 0.0f32;
-        for (t, &x) in input.iter().enumerate() {
-            let y = conv.sample(x);
-            let mut expected = 0.0f32;
-            for (k, h) in ir.iter().enumerate().take(t + 1) {
-                expected += h * input[t - k];
-            }
-            worst = worst.max((y - expected).abs());
-        }
-        assert!(worst < 1e-4, "{worst}");
+        assert_eq!(rev.latency_frames(), 0);
     }
 
     #[test]
-    fn long_ir_tail_survives_the_partitioned_convolver() {
-        let ir_len: usize = 12_000;
+    fn late_worker_matches_the_sliced_convolver() {
+        let _guard = tail_test_lock();
+        use core::sync::atomic::Ordering;
+        let ir_len: usize = 24_000;
         let ir: std::vec::Vec<f32> =
-            (0..ir_len).map(|i| math::sinf(i as f32 * 0.017) * (1.0 - i as f32 / ir_len as f32)).collect();
-        let mut kernels = vec![0.0f32; kernel_len(ir_len)];
-        assert!(prepare_kernels(&ir, &ir, ir_len, &mut kernels));
-        let mut state = vec![0.0f32; 2 * channel_state_floats(ir_len)];
-        let mut carver = Carver::new(&mut state);
-        let mut conv = Convolver::new(ir_len, &kernels[..channel_kernel_floats(ir_len)], &mut carver);
-        assert!(carver.ok());
-        let mut worst = 0.0f32;
-        let mut late = 0.0f32;
-        let mut expected_iter = ir.iter().copied().chain(core::iter::repeat(0.0));
-        for t in 0..20_000 {
-            let x = if t == 0 { 1.0 } else { 0.0 };
-            let y = conv.sample(x);
-            let expected = expected_iter.next().unwrap_or(0.0);
-            worst = worst.max((y - expected).abs());
-            if t > 8_000 {
-                late += (y - expected).abs();
+            (0..ir_len).map(|i| math::sinf(i as f32 * 0.02) * (1.0 - i as f32 / ir_len as f32)).collect();
+        let input: std::vec::Vec<f32> = (0..28_000).map(|i| if i % 200 == 0 { 0.8 } else { 0.0 }).collect();
+        let run = |arm: bool, pump: bool| {
+            nupc::tail_arm(false);
+            nupc::tail_barrier();
+            nupc::set_convolution_offline(false);
+            nupc::tail_reset_stats();
+            if arm {
+                nupc::tail_arm(true);
             }
-        }
-        assert!(worst < 1.0e-3, "worst {worst} late {late}");
+            let stop = std::sync::Arc::new(core::sync::atomic::AtomicBool::new(false));
+            let worker = if pump {
+                let stop = stop.clone();
+                Some(std::thread::spawn(move || {
+                    while !stop.load(Ordering::Relaxed) {
+                        if !nupc::tail_pump() {
+                            std::thread::yield_now();
+                        }
+                    }
+                    while nupc::tail_pump() {}
+                }))
+            } else {
+                None
+            };
+            let mut kernels = vec![0.0f32; kernel_len(ir_len)];
+            assert!(prepare_kernels(&ir, &ir, ir_len, &mut kernels));
+            let mut state = vec![0.0f32; 2 * nupc::channel_state_floats(ir_len)];
+            let mut carver = Carver::new(&mut state);
+            let mut conv =
+                nupc::Convolver::new(ir_len, &kernels[..nupc::channel_kernel_floats(ir_len)], &mut carver);
+            assert!(carver.ok());
+            let out: std::vec::Vec<f32> = input.iter().map(|x| conv.sample(*x)).collect();
+            if let Some(worker) = worker {
+                stop.store(true, Ordering::Relaxed);
+                let _ = worker.join();
+            }
+            nupc::tail_arm(false);
+            nupc::tail_barrier();
+            out
+        };
+        let sliced = run(false, false);
+        let late_before = nupc::tail_late_jobs();
+        let fallen = run(true, false);
+        assert_eq!(sliced, fallen, "late fallback diverged from the time-sliced path");
+        assert!(nupc::tail_late_jobs() > late_before, "a missed deadline was not counted");
+        nupc::tail_reset_stats();
+        let threaded = run(true, true);
+        assert_eq!(sliced, threaded, "the tail worker diverged from the time-sliced path");
+    }
+
+    /// The guitar rack's RigReverb is this stereo convolver. It must publish to the same tail
+    /// queue as the insert reverb: with the worker armed and nobody pumping, the deadline fallback
+    /// runs and still matches the time-sliced render.
+    #[test]
+    fn rig_convolver_publishes_tail_jobs() {
+        let _guard = tail_test_lock();
+        let sr = 48_000.0;
+        let len = ir_len(sr, 0);
+        let (mut l, mut r) = (vec![0.0f32; len], vec![0.0f32; len]);
+        let mut scratch = vec![0.0f32; ir_scratch_len(sr, 0)];
+        assert!(generate_ir(sr, 0, 1.0, &mut l, &mut r, &mut scratch));
+        let mut kernels = vec![0.0f32; kernel_len(len)];
+        assert!(prepare_kernels(&l, &r, len, &mut kernels));
+        let input: std::vec::Vec<f32> =
+            (0..len.min(20_000)).map(|i| if i % 300 == 0 { 0.4 } else { 0.0 }).collect();
+        let render = |arm: bool| {
+            nupc::tail_arm(arm);
+            nupc::tail_barrier();
+            nupc::set_convolution_offline(false);
+            if !arm {
+                nupc::tail_reset_stats();
+            }
+            let mut state = vec![0.0f32; nupc::StereoConvolver::state_len(len)];
+            let mut carver = Carver::new(&mut state);
+            let mut conv = nupc::StereoConvolver::new(len, &kernels, &mut carver);
+            assert!(carver.ok());
+            let mut out = std::vec::Vec::with_capacity(input.len() * 2);
+            for &x in &input {
+                let l = conv.sample(x, 0);
+                let r = conv.sample(x, 1);
+                out.push(l);
+                out.push(r);
+            }
+            nupc::tail_arm(false);
+            nupc::tail_barrier();
+            out
+        };
+        let sliced = render(false);
+        let late_before = nupc::tail_late_jobs();
+        let fallen = render(true);
+        assert_eq!(sliced, fallen);
+        assert!(nupc::tail_late_jobs() > late_before, "the rack convolver did not queue a tail job");
+    }
+
+    /// Offline has no callback budget, so each deferred partition runs in one shot. The mix is
+    /// still committed on the same sample as the spread path, and the samples match.
+    #[test]
+    fn offline_render_matches_the_spread_path() {
+        let _guard = tail_test_lock();
+        let sr = 48_000.0;
+        let len = ir_len(sr, 0);
+        let (mut l, mut r) = (vec![0.0f32; len], vec![0.0f32; len]);
+        let mut scratch = vec![0.0f32; ir_scratch_len(sr, 0)];
+        assert!(generate_ir(sr, 0, 1.0, &mut l, &mut r, &mut scratch));
+        let mut kernels = vec![0.0f32; kernel_len(len)];
+        assert!(prepare_kernels(&l, &r, len, &mut kernels));
+        let input: std::vec::Vec<f32> = (0..12_000).map(|i| if i % 500 == 0 { 0.5 } else { 0.0 }).collect();
+        let render = |offline: bool| {
+            nupc::tail_arm(false);
+            nupc::tail_barrier();
+            nupc::set_convolution_offline(offline);
+            let mut state = vec![0.0f32; nupc::StereoConvolver::state_len(len)];
+            let mut carver = Carver::new(&mut state);
+            let mut conv = nupc::StereoConvolver::new(len, &kernels, &mut carver);
+            assert!(carver.ok());
+            let mut out = std::vec::Vec::with_capacity(input.len() * 2);
+            for &x in &input {
+                out.push(conv.sample(x, 0));
+                out.push(conv.sample(x, 1));
+            }
+            out
+        };
+        let sliced = render(false);
+        let offline = render(true);
+        nupc::set_convolution_offline(false);
+        assert_eq!(sliced, offline);
     }
 
     #[test]
