@@ -45,7 +45,8 @@ int garak_rs_reverb_tail_pump(void);
 }
 
 // Large reverb partitions run here, below the device callback (TIME_CRITICAL / time-constraint).
-// The audio thread only publishes lock-free job descriptors.
+// One queue serves every nupc convolver: the insert/return Reverb and each guitar-rack RigReverb
+// (StereoConvolver) publish the same job descriptors. The audio thread only pushes those.
 struct TailPump {
   std::atomic<bool> stop{false};
   std::thread thread;

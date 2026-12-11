@@ -16,7 +16,9 @@
 use super::nupc::{self, HEAD};
 
 pub(crate) use super::nupc::StereoConvolver;
-pub use super::nupc::{set_convolution_offline, tail_arm, tail_barrier, tail_late_jobs, tail_pump, tail_reset_stats};
+pub use super::nupc::{
+    set_convolution_offline, tail_arm, tail_barrier, tail_late_jobs, tail_pump, tail_reset_stats,
+};
 
 use super::Kernel;
 use crate::biquad::{Biquad, FilterType};
@@ -319,7 +321,10 @@ mod tests {
         let mut kernels = vec![0.0f32; kernel_len(len)];
         assert!(prepare_kernels(&l, &r, len, &mut kernels));
         let mut state = vec![0.0f32; state_len(sr, len)];
-        let params = crate::params::ParamSet::from_values(crate::params::EffectKind::Reverb, &[0.4, 1.0, 8000.0, 2.0, 0.0, 80.0, 1.0]);
+        let params = crate::params::ParamSet::from_values(
+            crate::params::EffectKind::Reverb,
+            &[0.4, 1.0, 8000.0, 2.0, 0.0, 80.0, 1.0],
+        );
         let mut carver = Carver::new(&mut state);
         let rev = Reverb::new(sr, &params, &kernels, len, &mut carver);
         assert!(carver.ok());
@@ -330,7 +335,8 @@ mod tests {
     fn late_worker_matches_the_sliced_convolver() {
         use core::sync::atomic::Ordering;
         let ir_len: usize = 24_000;
-        let ir: std::vec::Vec<f32> = (0..ir_len).map(|i| math::sinf(i as f32 * 0.02) * (1.0 - i as f32 / ir_len as f32)).collect();
+        let ir: std::vec::Vec<f32> =
+            (0..ir_len).map(|i| math::sinf(i as f32 * 0.02) * (1.0 - i as f32 / ir_len as f32)).collect();
         let input: std::vec::Vec<f32> = (0..28_000).map(|i| if i % 200 == 0 { 0.8 } else { 0.0 }).collect();
         let run = |arm: bool, pump: bool| {
             nupc::tail_arm(false);
@@ -358,12 +364,13 @@ mod tests {
             assert!(prepare_kernels(&ir, &ir, ir_len, &mut kernels));
             let mut state = vec![0.0f32; 2 * nupc::channel_state_floats(ir_len)];
             let mut carver = Carver::new(&mut state);
-            let mut conv = nupc::Convolver::new(ir_len, &kernels[..nupc::channel_kernel_floats(ir_len)], &mut carver);
+            let mut conv =
+                nupc::Convolver::new(ir_len, &kernels[..nupc::channel_kernel_floats(ir_len)], &mut carver);
             assert!(carver.ok());
             let out: std::vec::Vec<f32> = input.iter().map(|x| conv.sample(*x)).collect();
             if let Some(worker) = worker {
                 stop.store(true, Ordering::Relaxed);
-let _ = worker.join();
+                let _ = worker.join();
             }
             nupc::tail_arm(false);
             nupc::tail_barrier();
@@ -377,6 +384,49 @@ let _ = worker.join();
         nupc::tail_reset_stats();
         let threaded = run(true, true);
         assert_eq!(sliced, threaded, "the tail worker diverged from the time-sliced path");
+    }
+
+    /// The guitar rack's RigReverb is this stereo convolver. It must publish to the same tail
+    /// queue as the insert reverb: with the worker armed and nobody pumping, the deadline fallback
+    /// runs and still matches the time-sliced render.
+    #[test]
+    fn rig_convolver_publishes_tail_jobs() {
+        let sr = 48_000.0;
+        let len = ir_len(sr, 0);
+        let (mut l, mut r) = (vec![0.0f32; len], vec![0.0f32; len]);
+        let mut scratch = vec![0.0f32; ir_scratch_len(sr, 0)];
+        assert!(generate_ir(sr, 0, 1.0, &mut l, &mut r, &mut scratch));
+        let mut kernels = vec![0.0f32; kernel_len(len)];
+        assert!(prepare_kernels(&l, &r, len, &mut kernels));
+        let input: std::vec::Vec<f32> =
+            (0..len.min(20_000)).map(|i| if i % 300 == 0 { 0.4 } else { 0.0 }).collect();
+        let render = |arm: bool| {
+            nupc::tail_arm(arm);
+            nupc::tail_barrier();
+            nupc::set_convolution_offline(false);
+            if !arm {
+                nupc::tail_reset_stats();
+            }
+            let mut state = vec![0.0f32; nupc::StereoConvolver::state_len(len)];
+            let mut carver = Carver::new(&mut state);
+            let mut conv = nupc::StereoConvolver::new(len, &kernels, &mut carver);
+            assert!(carver.ok());
+            let mut out = std::vec::Vec::with_capacity(input.len() * 2);
+            for &x in &input {
+                let l = conv.sample(x, 0);
+                let r = conv.sample(x, 1);
+                out.push(l);
+                out.push(r);
+            }
+            nupc::tail_arm(false);
+            nupc::tail_barrier();
+            out
+        };
+        let sliced = render(false);
+        let late_before = nupc::tail_late_jobs();
+        let fallen = render(true);
+        assert_eq!(sliced, fallen);
+        assert!(nupc::tail_late_jobs() > late_before, "the rack convolver did not queue a tail job");
     }
 
     #[test]

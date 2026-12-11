@@ -626,7 +626,9 @@ impl Job {
                 let _ = fft_step(self.snap, self.snap_len, self.roots, self.root_len, &mut c.fft);
                 let after = (c.fft.stage, c.fft.i, c.fft.k);
                 // k resetting to 0 is a chunk advance, not a butterfly.
-                (before.0 == 0 && after.1 > before.1) || (before.0 == 1 && after.2 > before.2) || (before.0 == 2 && after.1 > before.1)
+                (before.0 == 0 && after.1 > before.1)
+                    || (before.0 == 1 && after.2 > before.2)
+                    || (before.0 == 2 && after.1 > before.1)
             }
             PH_COPY => {
                 let n = c.n;
@@ -705,7 +707,9 @@ impl Job {
                     c.phase = PH_READY;
                 }
                 let after = (c.fft.stage, c.fft.i, c.fft.k);
-                (before.0 == 0 && after.1 > before.1) || (before.0 == 1 && after.2 > before.2) || (before.0 == 2 && after.1 > before.1)
+                (before.0 == 0 && after.1 > before.1)
+                    || (before.0 == 1 && after.2 > before.2)
+                    || (before.0 == 2 && after.1 > before.1)
             }
             _ => false,
         }
@@ -769,7 +773,8 @@ static QUEUE: Queue = Queue {
     // `get_mut` is not const yet; the index is the loop variable bounded by `Q`.
     #[allow(clippy::indexing_slicing)]
     slots: const {
-        let mut slots: [Slot; Q] = [const { Slot { seq: AtomicUsize::new(0), desc: UnsafeCell::new(EMPTY_DESC) } }; Q];
+        let mut slots: [Slot; Q] =
+            [const { Slot { seq: AtomicUsize::new(0), desc: UnsafeCell::new(EMPTY_DESC) } }; Q];
         let mut i = 0;
         while i < Q {
             slots[i] = Slot { seq: AtomicUsize::new(i), desc: UnsafeCell::new(EMPTY_DESC) };
@@ -799,7 +804,12 @@ fn push(desc: Desc) -> bool {
         let seq = slot.seq.load(Ordering::Acquire);
         let dif = seq as isize - pos as isize;
         if dif == 0 {
-            match QUEUE.tail.compare_exchange_weak(pos, pos.wrapping_add(1), Ordering::Relaxed, Ordering::Relaxed) {
+            match QUEUE.tail.compare_exchange_weak(
+                pos,
+                pos.wrapping_add(1),
+                Ordering::Relaxed,
+                Ordering::Relaxed,
+            ) {
                 Ok(_) => {
                     unsafe { *slot.desc.get() = desc };
                     slot.seq.store(pos.wrapping_add(1), Ordering::Release);
@@ -978,7 +988,11 @@ fn carve_group<'a>(spec: GroupSpec, kernel_region: &'a [f32], carver: &mut Carve
     let hist_gen = Buf::take(carver, spec.count);
     let input = Buf::take(carver, n * 2);
     let sum = Buf::take(carver, n * 2);
-    let snap = if spec.slack() > 0 { Buf::take(carver, n * 2) } else { Buf { ptr: input.ptr, len: input.len, _life: PhantomData } };
+    let snap = if spec.slack() > 0 {
+        Buf::take(carver, n * 2)
+    } else {
+        Buf { ptr: input.ptr, len: input.len, _life: PhantomData }
+    };
     let output = Buf::take(carver, spec.output_len());
     let output_gen = Buf::take(carver, spec.output_len());
     let mut job = Job::empty();
@@ -1051,7 +1065,8 @@ impl<'a> Group<'a> {
         while self.job.state.load(Ordering::Acquire) == RUNNING {
             core::hint::spin_loop();
         }
-        if self.job.state.load(Ordering::Acquire) == DONE && self.job.serial.load(Ordering::Acquire) == serial {
+        if self.job.state.load(Ordering::Acquire) == DONE && self.job.serial.load(Ordering::Acquire) == serial
+        {
             return;
         }
         // The worker stopped between steps. Carry on from that step; clearing cancel lets
@@ -1133,7 +1148,10 @@ impl<'a> Group<'a> {
                 for bin in 0..n {
                     let hs = hslot * n + bin;
                     let ks = p * n + bin;
-                    if hs < hist_len && ks < kern_len && let Some(s) = sum_s.get_mut(bin) {
+                    if hs < hist_len
+                        && ks < kern_len
+                        && let Some(s) = sum_s.get_mut(bin)
+                    {
                         let m = cmul(*hist.add(hs), *kernels.add(ks));
                         s[0] += m[0];
                         s[1] += m[1];
@@ -1367,7 +1385,10 @@ impl<'a> Convolver<'a> {
     }
 
     pub(crate) fn same_layout(&self, p: &Convolver<'_>) -> bool {
-        self.groups.iter().zip(p.groups.iter()).all(|(a, b)| a.as_ref().map(|g| g.spec) == b.as_ref().map(|g| g.spec))
+        self.groups
+            .iter()
+            .zip(p.groups.iter())
+            .all(|(a, b)| a.as_ref().map(|g| g.spec) == b.as_ref().map(|g| g.spec))
     }
 
     pub(crate) fn take_state_from(&mut self, pc: &mut Convolver<'a>, whole: bool) {
@@ -1437,8 +1458,8 @@ impl<'a> StereoConvolver<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::math;
     use crate::PI;
+    use crate::math;
     use std::vec;
     use std::vec::Vec;
 
@@ -1501,7 +1522,8 @@ mod tests {
     #[test]
     fn convolver_matches_direct_convolution() {
         let ir_len: usize = 1200;
-        let ir: Vec<f32> = (0..ir_len).map(|i| math::sinf(i as f32 * 0.37) * 0.999f32.powi(i as i32)).collect();
+        let ir: Vec<f32> =
+            (0..ir_len).map(|i| math::sinf(i as f32 * 0.37) * 0.999f32.powi(i as i32)).collect();
         let input: Vec<f32> = (0..3000).map(|i| if i % 97 == 0 { 1.0 } else { 0.0 }).collect();
         let got = render_convolver(&ir, &input);
         let mut worst = 0.0f32;
@@ -1518,7 +1540,8 @@ mod tests {
     #[test]
     fn long_ir_tail_matches_direct_convolution() {
         let ir_len: usize = 24_000;
-        let ir: Vec<f32> = (0..ir_len).map(|i| math::sinf(i as f32 * 0.017) * (1.0 - i as f32 / ir_len as f32)).collect();
+        let ir: Vec<f32> =
+            (0..ir_len).map(|i| math::sinf(i as f32 * 0.017) * (1.0 - i as f32 / ir_len as f32)).collect();
         let mut input = vec![0.0f32; 32_000];
         input[0] = 1.0;
         let got = render_convolver(&ir, &input);
@@ -1529,5 +1552,4 @@ mod tests {
         }
         assert!(worst < 2.0e-3, "{worst}");
     }
-
 }
