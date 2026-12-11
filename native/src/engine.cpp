@@ -14,6 +14,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <limits>
+#include <mutex>
 #include <set>
 #include <stdexcept>
 #include <string_view>
@@ -47,11 +48,12 @@ void garak_rs_reverb_tail_barrier(void);
 }
 
 // Large reverb partitions run here, below the device callback (TIME_CRITICAL / time-constraint).
-// One queue serves every nupc convolver: the insert/return Reverb and each guitar-rack RigReverb
-// (StereoConvolver) publish the same job descriptors. The audio thread only pushes those.
+// One process-wide queue and one consumer: every nupc convolver (insert/return Reverb and each
+// guitar-rack RigReverb) publishes to that queue. The queue is multi-producer single-consumer, so
+// a second engine must share this thread rather than start another — two consumers corrupt the
+// queue and the BUSY flag, and the next free of a reverb runs a job into freed memory.
 struct TailPump {
-  std::atomic<bool> stop{false};
-  std::thread thread;
+  bool live = false;
   static void prioritise() noexcept {
 #if defined(_WIN32)
     // Below THREAD_PRIORITY_TIME_CRITICAL, which the device callback uses.
@@ -64,23 +66,51 @@ struct TailPump {
     setpriority(PRIO_PROCESS, 0, 1);
 #endif
   }
-  TailPump() {
-    thread = std::thread([this] {
-      prioritise();
-      while (!stop.load(std::memory_order_acquire)) {
-        if (!garak_rs_reverb_tail_pump()) std::this_thread::sleep_for(std::chrono::microseconds(100));
-      }
-    });
-    garak_rs_reverb_tail_arm(1);
+  struct Shared {
+    std::mutex mu;
+    std::thread thread;
+    std::atomic<bool> stop{false};
+    int users = 0;
+  };
+  static Shared& shared() {
+    static Shared s;
+    return s;
   }
+  static void acquire() {
+    auto& s = shared();
+    std::lock_guard lock(s.mu);
+    if (s.users++ == 0) {
+      s.stop.store(false, std::memory_order_release);
+      s.thread = std::thread([&s] {
+        prioritise();
+        while (!s.stop.load(std::memory_order_acquire)) {
+          if (!garak_rs_reverb_tail_pump()) std::this_thread::sleep_for(std::chrono::microseconds(100));
+        }
+      });
+      garak_rs_reverb_tail_arm(1);
+    }
+  }
+  // The worker must be outside every job before the caller frees this engine's reverbs.
+  // Draining the queue leaves surviving engines' jobs QUEUED; their audio threads finish
+  // those same steps inline.
+  static void release() {
+    auto& s = shared();
+    std::lock_guard lock(s.mu);
+    if (s.users <= 0) return;
+    if (--s.users == 0) {
+      garak_rs_reverb_tail_arm(0);
+      garak_rs_reverb_tail_barrier();
+      s.stop.store(true, std::memory_order_release);
+      if (s.thread.joinable()) s.thread.join();
+    } else {
+      garak_rs_reverb_tail_barrier();
+    }
+  }
+  TailPump() { acquire(); live = true; }
   void shutdown() noexcept {
-    garak_rs_reverb_tail_arm(0);
-    // Queued jobs point at reverbs this engine is about to free. Drain them and wait out
-    // any job already inside fft before joining, or the next engine's thread would run a
-    // dangling descriptor.
-    garak_rs_reverb_tail_barrier();
-    stop.store(true, std::memory_order_release);
-    if (thread.joinable()) thread.join();
+    if (!live) return;
+    live = false;
+    try { release(); } catch (...) {}
   }
   ~TailPump() { shutdown(); }
 };

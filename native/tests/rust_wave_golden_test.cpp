@@ -9,8 +9,10 @@
 // a seek, live MIDI (velocity above 1, CC7, pitch bend, the sustain pedal, a timed preview, track all-notes-off),
 // a WAVE patch change (20 ms table crossfade) with a tempo edit during the fade, pause / stop / replay.
 //
-// Gate: bit-identical (the float32 hash) on Windows x86-64 (MSVC and MinGW: the CRT math the C++ synth called),
-// otherwise a residual <= -90 dBFS against the stored 24-bit render; equal latency and length always.
+// Gate: residual <= -90 dBFS against the stored 24-bit render; equal latency and length always.
+// Windows x86-64 used to require a bit-identical float hash, because the Rust synth matched the
+// removed C++ synth. This project has a reverb return, and non-uniform partitioned convolution is
+// not bit-identical to that capture (about -138 dBFS on Windows x86-64), which is inside the gate.
 //
 // The golden files were captured from the C++ RenderEngine before the synth was removed in 0.3.3 (in the same
 // run the Rust engine matched it bit for bit); that capture mode left with the C++ code.
@@ -306,12 +308,10 @@ Golden readGolden(const std::string& name) {
   return g;
 }
 
+// Kept so the summary line can say which gate ran. The reverb return makes a bit-identical
+// hash against the 0.3.2 capture impossible on every platform, Windows included.
 bool requireBitIdentical() {
-#if defined(_WIN32) && (defined(_M_X64) || defined(__x86_64__))
-  return true;
-#else
   return false;
-#endif
 }
 
 void compare(const std::string& name, const Render& rust) {
