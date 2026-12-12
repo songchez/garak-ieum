@@ -100,7 +100,45 @@ function header(timeline: SyncTimeline): Omit<SyncTimeline, 'tracks' | 'assets'>
 const timing = (timeline: SyncTimeline) => JSON.stringify([timeline.projectId, timeline.sampleRate, timeline.bpm, timeline.tempoMap ?? null, timeline.meterMap ?? null,
   timeline.timeSignature, timeline.beatsPerBar, timeline.lengthFrames, timeline.cycle, timeline.lowLatencyMonitoring ?? true, timeline.tracks.map(track => track.id)])
 const sameArray = (a: readonly unknown[] | undefined, b: readonly unknown[] | undefined) => a === b || (!a?.length && !b?.length)
-const light = (track: SyncTrack) => { const { notes: _n, controls: _c, audio: _a, automation: _m, ...rest } = track; return JSON.stringify(rest) }
+const HEAVY_KEYS = new Set<string>(HEAVY)
+
+/**
+ * Structural equality for light (non-event) fields. The compiler rebuilds source, inserts and sends on every
+ * compile, so a reference check would report every track changed. Walking the tree — reference first, then
+ * values — matches `JSON.stringify` for this plain data without allocating a string the size of a wavetable
+ * patch or plug-in state. Undefined object fields are ignored, as JSON.stringify omits them.
+ */
+function sameStructure(a: unknown, b: unknown): boolean {
+  if (Object.is(a, b)) return true
+  if (typeof a !== 'object' || typeof b !== 'object' || a === null || b === null) return false
+  if (Array.isArray(a) || Array.isArray(b)) {
+    if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) return false
+    for (let index = 0; index < a.length; index++) if (!sameStructure(a[index], b[index])) return false
+    return true
+  }
+  const left = a as Record<string, unknown>, right = b as Record<string, unknown>
+  const leftKeys = definedKeys(left)
+  if (leftKeys.length !== definedKeys(right).length) return false
+  for (const key of leftKeys) if (!Object.hasOwn(right, key) || right[key] === undefined || !sameStructure(left[key], right[key])) return false
+  return true
+}
+function definedKeys(record: Record<string, unknown>): string[] {
+  const keys: string[] = []
+  for (const key of Object.keys(record)) if (record[key] !== undefined) keys.push(key)
+  return keys
+}
+/** Non-event fields of one compiled track. Unchanged content is not a sync, even when the objects are new. */
+function sameLight(before: SyncTrack, after: SyncTrack): boolean {
+  if (before === after) return true
+  const left = before as unknown as Record<string, unknown>, right = after as unknown as Record<string, unknown>
+  const keys: string[] = []
+  for (const key of Object.keys(left)) if (!HEAVY_KEYS.has(key) && left[key] !== undefined) keys.push(key)
+  let rightCount = 0
+  for (const key of Object.keys(right)) if (!HEAVY_KEYS.has(key) && right[key] !== undefined) rightCount += 1
+  if (keys.length !== rightCount) return false
+  for (const key of keys) if (!Object.hasOwn(right, key) || right[key] === undefined || !sameStructure(left[key], right[key])) return false
+  return true
+}
 
 export interface NativeSyncPlan {
   readonly method: 'project.set' | 'project.patch'
@@ -113,7 +151,7 @@ export interface NativeSyncPlan {
 /**
  * The request that brings the host from `previous` (the last timeline it acknowledged in this process and
  * device configuration, or null) to `next`. Event arrays reused by NativeTimelineCompiler are the same objects,
- * so an unchanged track costs one light comparison. IEUM WAVE source changes stay on project.set: the host
+ * so an unchanged track costs one structural light comparison instead of JSON.stringify. IEUM WAVE source changes stay on project.set: the host
  * rebuilds the graph for them and the WAVE editor waits for that acknowledgment (awaitApplied).
  */
 export function planNativeSync(previous: SyncTimeline | null, next: SyncTimeline): NativeSyncPlan {
@@ -127,9 +165,9 @@ export function planNativeSync(previous: SyncTimeline | null, next: SyncTimeline
     const before = previous.tracks[index], after = next.tracks[index]
     if (before === after) continue
     const heavy = new Set(HEAVY.filter(field => !sameArray(before[field], after[field])))
-    const lightChanged = light(before) !== light(after)
+    const lightChanged = !sameLight(before, after)
     if (!heavy.size && !lightChanged) continue
-    if (lightChanged && (before.source.kind === 'native-wavetable' || after.source.kind === 'native-wavetable') && JSON.stringify(before.source) !== JSON.stringify(after.source)) return full()
+    if (lightChanged && (before.source.kind === 'native-wavetable' || after.source.kind === 'native-wavetable') && !sameStructure(before.source, after.source)) return full()
     changed.push(after); fields.set(after, heavy)
   }
   const encoded = encodeTracks(changed, (track, field) => fields.get(track)!.has(field))

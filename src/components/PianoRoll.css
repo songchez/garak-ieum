@@ -77,10 +77,11 @@
 .piano-grid-row { box-sizing: border-box; border-bottom: 1px solid var(--grid-minor); }
 .piano-grid-row--black { background: color-mix(in srgb,var(--surface-base) 45%,transparent); }
 .piano-grid-row--octave { border-bottom-color: var(--grid-major); }
-.piano-note { appearance: none; position: absolute; z-index: 1; display: flex; align-items: center; margin: 0; padding: 0; min-width:0; box-sizing:border-box; border: 1px solid color-mix(in srgb, var(--piano-color) 78%, #fff); border-radius: 1px; background: var(--piano-color); color:var(--piano-note-text); box-shadow: 0 1px 2px #0000002e; text-align: left; font: inherit; font-size: 8px; line-height: 1; overflow: hidden; cursor: grab; touch-action: none; outline: none; }
+.piano-note-shade { position: absolute; z-index: 1; pointer-events: none; color: var(--piano-color); }
+.piano-note { appearance: none; position: absolute; z-index: 2; display: flex; align-items: center; margin: 0; padding: 0; min-width:0; box-sizing:border-box; border: 1px solid color-mix(in srgb, var(--piano-color) 78%, #fff); border-radius: 1px; background: var(--piano-color); color:var(--piano-note-text); box-shadow: 0 1px 2px #0000002e; text-align: left; font: inherit; font-size: 8px; line-height: 1; overflow: hidden; cursor: grab; touch-action: none; outline: none; }
 .piano-note { scroll-margin: 30px 12px 62px 80px; }
 .piano-note:hover { border-color:var(--focus); z-index: 2; }
-.piano-note--selected { z-index: 2; border-color: var(--ink-99); box-shadow: 0 0 0 1px color-mix(in srgb, var(--piano-color) 40%, transparent), 0 2px 5px #00000035; background: color-mix(in srgb, var(--piano-color) 80%, #fff); color:var(--piano-note-selected-text); }
+.piano-note--selected { z-index: 3; border-color: var(--ink-99); box-shadow: 0 0 0 1px color-mix(in srgb, var(--piano-color) 40%, transparent), 0 2px 5px #00000035; background: color-mix(in srgb, var(--piano-color) 80%, #fff); color:var(--piano-note-selected-text); }
 .piano-note:hover:not(:disabled) { color:var(--piano-note-text); }
 .piano-note--selected:hover:not(:disabled) { color:var(--piano-note-selected-text); }
 .piano-note--dragging { cursor: grabbing; z-index: 4; }

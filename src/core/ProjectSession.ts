@@ -32,6 +32,8 @@ export interface SessionChange {
   operationId?: string
 }
 export interface ProjectSessionSnapshot { history: ProjectHistory; revision: number; undoLabel: string | null; redoLabel: string | null; lastChange?: SessionChange }
+/** Transport undo/redo chrome. Cached so a subscriber does not allocate when the labels did not change. */
+export interface HistoryChrome { readonly canUndo: boolean; readonly canRedo: boolean; readonly undoLabel: string | null; readonly redoLabel: string | null }
 export type SessionAction =
   | { type: 'edit'; edit: (project: Project) => Project; merge: boolean; label?: string }
   | { type: 'live'; edit: (project: Project) => Project }
@@ -390,6 +392,18 @@ export class ProjectSession {
     this.snapshot = { history: { past: [], present: validateProject(project), future: [] }, revision: 0, undoLabel: null, redoLabel: null }
   }
   readonly getSnapshot = (): ProjectSessionSnapshot => this.snapshot
+  /** Present project only. The same reference until an edit replaces it. */
+  readonly getPresent = (): Project => this.snapshot.history.present
+  private historyChrome: HistoryChrome = { canUndo: false, canRedo: false, undoLabel: null, redoLabel: null }
+  /** Undo/redo labels. Stable when the history chrome did not change, even if the snapshot object is new. */
+  readonly getHistoryChrome = (): HistoryChrome => {
+    const history = this.snapshot.history
+    const canUndo = history.past.length > 0, canRedo = history.future.length > 0
+    const { undoLabel, redoLabel } = this.snapshot
+    const current = this.historyChrome
+    if (current.canUndo === canUndo && current.canRedo === canRedo && current.undoLabel === undoLabel && current.redoLabel === redoLabel) return current
+    return this.historyChrome = { canUndo, canRedo, undoLabel, redoLabel }
+  }
   private readonly blockedListeners = new Set<(message: string) => void>()
   /** Edits refused because they would change a frozen track's content (docs/BOUNCE_FREEZE_STEMS.md). */
   readonly onBlocked = (listener: (message: string) => void): (() => void) => { this.blockedListeners.add(listener); return () => { this.blockedListeners.delete(listener) } }

@@ -1,4 +1,4 @@
-import { memo, useId, useMemo, useRef, useState } from 'react'
+import { memo, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { spanSeconds, tempoAt, type Tempo } from '../core/tempoMap'
 import type { AudioAsset, Clip, Track } from '../core/types'
 import { instrumentDef } from '../core/instruments'
@@ -10,6 +10,7 @@ import { musicalSpan } from '../core/musicalGrid'
 import type { MeterMap } from '../core/meterMap'
 import { isShortcutSuppressed, isUnmodified } from '../core/input'
 import { contrastTextColor } from '../core/colors'
+import { getThemeSnapshot, subscribeTheme } from '../core/theme'
 import { Icon } from './Icon'
 import { Waveform } from './Waveform'
 import { ClipEnvelope, type EnvelopeActions } from './ClipEnvelope'
@@ -36,6 +37,133 @@ export type ClipActions = {
 
 /** Fades are only drawn once a beat is wide enough for the waveform to read (V-08). */
 export const FADE_MIN_PPB = 20
+/** At or below this, the MIDI thumbnail stays exact SVG rects. Denser regions paint a visible-slice canvas. */
+export const MIDI_PREVIEW_DOM_LIMIT = 48
+
+const previewRedraws = new Set<() => void>()
+let previewScrollBound = false
+let previewFrame = 0
+function pokePreviews() {
+  if (previewFrame) return
+  previewFrame = requestAnimationFrame(() => {
+    previewFrame = 0
+    for (const redraw of previewRedraws) redraw()
+  })
+}
+function bindPreviewScroll() {
+  if (previewScrollBound || typeof document === 'undefined') return
+  previewScrollBound = true
+  document.addEventListener('scroll', pokePreviews, true)
+  window.addEventListener('resize', pokePreviews)
+}
+
+/** Pitch range for the thumbnail. A loop, not spread, so tens of thousands of notes cannot overflow the stack. */
+function pitchBounds(notes: readonly { pitch: number }[]): { min: number; max: number } {
+  if (!notes.length) return { min: 48, max: 72 }
+  let min = notes[0].pitch, max = notes[0].pitch
+  for (let index = 1; index < notes.length; index++) {
+    const pitch = notes[index].pitch
+    if (pitch < min) min = pitch
+    if (pitch > max) max = pitch
+  }
+  return { min, max }
+}
+
+/**
+ * MIDI region thumbnail. Only the slice inside the arrangement scrollport is rasterized, and when notes
+ * are denser than the pixels they collapse into columns instead of one mark per note.
+ */
+function MidiPreviewCanvas({ notes, length, kit, appearanceKey }: { notes: readonly { id: string; pitch: number; start: number; duration: number; velocity: number }[]; length: number; kit: boolean; appearanceKey: string }) {
+  const ref = useRef<HTMLCanvasElement>(null)
+  const theme = useSyncExternalStore(subscribeTheme, getThemeSnapshot, getThemeSnapshot)
+  const bounds = useMemo(() => pitchBounds(notes), [notes])
+  useEffect(() => {
+    const canvas = ref.current
+    const host = canvas?.parentElement
+    if (!canvas || !host) return
+    let frame = 0
+    let lastLeft = Number.NaN, lastWidth = Number.NaN, lastHeight = Number.NaN
+    const paint = () => {
+      const fullWidth = host.clientWidth, height = host.clientHeight
+      const hostRect = host.getBoundingClientRect()
+      const scroll = host.closest('.timeline-scroll')
+      const port = scroll instanceof HTMLElement ? scroll.getBoundingClientRect() : { left: 0, right: window.innerWidth, top: 0, bottom: window.innerHeight }
+      const visible = fullWidth >= 1 && height >= 1 && hostRect.bottom > port.top && hostRect.top < port.bottom && hostRect.right > port.left && hostRect.left < port.right
+      if (!visible) {
+        if (canvas.width) canvas.width = 0
+        lastLeft = Number.NaN
+        return
+      }
+      const sliceLeft = Math.max(0, port.left - hostRect.left)
+      const sliceWidth = Math.min(fullWidth, port.right - hostRect.left) - sliceLeft
+      if (Math.abs(sliceLeft - lastLeft) < 0.5 && Math.abs(sliceWidth - lastWidth) < 0.5 && Math.abs(height - lastHeight) < 0.5 && canvas.width) return
+      lastLeft = sliceLeft; lastWidth = sliceWidth; lastHeight = height
+      const dpr = Math.min(2, window.devicePixelRatio || 1)
+      const bitmapWidth = Math.max(1, Math.ceil(sliceWidth * dpr)), bitmapHeight = Math.max(1, Math.ceil(height * dpr))
+      canvas.style.left = `${sliceLeft}px`
+      canvas.style.width = `${sliceWidth}px`
+      if (canvas.width !== bitmapWidth || canvas.height !== bitmapHeight) { canvas.width = bitmapWidth; canvas.height = bitmapHeight }
+      const ctx = canvas.getContext('2d')
+      if (!ctx) return
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
+      ctx.clearRect(0, 0, sliceWidth, height)
+      ctx.fillStyle = getComputedStyle(canvas).color
+      const pxPerBeat = fullWidth / Math.max(length, 1e-6)
+      const beat0 = sliceLeft / pxPerBeat, beat1 = (sliceLeft + sliceWidth) / pxPerBeat
+      const range = Math.max(12, bounds.max - bounds.min)
+      const noteHeight = (kit ? 4 : 2.5) / 32 * height
+      const yOf = (pitch: number) => (3 + (1 - (pitch - bounds.min) / range) * 23) / 32 * height
+      const hits: { pitch: number; start: number; duration: number; velocity: number }[] = []
+      for (const note of notes) {
+        if (note.start >= length) continue
+        const end = Math.min(length, note.start + note.duration)
+        if (end <= beat0 || note.start >= beat1) continue
+        hits.push(note)
+      }
+      const dense = hits.length > Math.max(400, sliceWidth * 3)
+      if (dense) {
+        const columns = Math.max(1, Math.ceil(sliceWidth))
+        const top = new Float32Array(columns).fill(height), bottom = new Float32Array(columns), alpha = new Float32Array(columns)
+        for (const note of hits) {
+          let x0 = Math.floor(note.start * pxPerBeat - sliceLeft)
+          let x1 = Math.ceil(Math.min(length, note.start + note.duration) * pxPerBeat - sliceLeft)
+          if (x1 <= x0) x1 = x0 + 1
+          x0 = Math.max(0, x0); x1 = Math.min(columns, x1)
+          const y = yOf(note.pitch), level = 0.45 + note.velocity * 0.5
+          for (let x = x0; x < x1; x++) {
+            if (y < top[x]) top[x] = y
+            if (y + noteHeight > bottom[x]) bottom[x] = y + noteHeight
+            if (level > alpha[x]) alpha[x] = level
+          }
+        }
+        for (let x = 0; x < columns; x++) if (alpha[x] > 0) {
+          ctx.globalAlpha = alpha[x]
+          ctx.fillRect(x, top[x], 1, Math.max(1, bottom[x] - top[x]))
+        }
+      } else {
+        for (const note of hits) {
+          const x = note.start * pxPerBeat - sliceLeft
+          const width = Math.max(pxPerBeat * 0.005, Math.min(note.duration, length - note.start) * pxPerBeat)
+          ctx.globalAlpha = 0.45 + note.velocity * 0.5
+          ctx.fillRect(x, yOf(note.pitch), width, noteHeight)
+        }
+      }
+      ctx.globalAlpha = 1
+    }
+    const schedule = () => { if (!frame) frame = requestAnimationFrame(() => { frame = 0; paint() }) }
+    previewRedraws.add(schedule)
+    bindPreviewScroll()
+    const observer = new ResizeObserver(schedule)
+    observer.observe(host)
+    schedule()
+    return () => {
+      previewRedraws.delete(schedule)
+      observer.disconnect()
+      if (frame) cancelAnimationFrame(frame)
+    }
+  }, [notes, length, kit, bounds, appearanceKey, theme])
+  return <canvas ref={ref} className="midi-preview" aria-hidden="true" />
+}
 
 // Focus that comes from a pointer gesture must not re-run keyboard-focus selection.
 let focusFromPointer=false
@@ -76,7 +204,9 @@ export const TimelineClip=memo(function TimelineClip({clip,track,asset,ppb,tempo
   const notes=displayClip.kind==='midi'?visibleMidiNotes(displayClip):[]
   // Thin sustain-pedal (CC64) indicator along the region's bottom edge (docs/SUSTAIN_PEDAL.md).
   const pedalSpans=displayClip.kind==='midi'&&displayClip.sustain?.length?sustainSpans(visibleSustain(displayClip),0,displayClip.lengthBeats):[]
-  const min=notes.length?Math.min(...notes.map(n=>n.pitch)):48,max=notes.length?Math.max(...notes.map(n=>n.pitch)):72
+  const {min,max}=pitchBounds(notes)
+  const kit=notes.length>0&&instrumentDef(track.instrument).isKit
+  const densePreview=notes.length>MIDI_PREVIEW_DOM_LIMIT
   const start=displayClip.startBeat,length=displayClip.lengthBeats,dy=preview?.dy??0
   // Warp renders for the tempo at the region start (docs/TEMPO_MAP.md); the audio itself spans the map's real seconds.
   const bpm=Math.round(tempoAt(tempo,start)*100)/100
@@ -92,7 +222,7 @@ export const TimelineClip=memo(function TimelineClip({clip,track,asset,ppb,tempo
   const waveformAppearance=`${selected}:${!!clip.mute}:${silent}:${isTrackEnabled(track)}:${track.color}`
   const contents=(repeat=false)=><>
     <div className="clip-title"><Icon name={clip.kind==='audio'?'wave':'note'} size={11}/>{clip.mute&&<i className="clip-mute-dot" aria-hidden="true"/>}{!repeat&&clip.kind==='audio'&&clip.warp&&!clip.pitch&&<WarpBadge on={clip.warp.enabled} sourceBpm={clip.warp.sourceBpm} bpm={bpm} onToggle={()=>actions.current.warp(track.id,clip.id,!clip.warp!.enabled)}/>}{!repeat&&clip.kind==='audio'&&!clip.pitch&&actions.current.transpose&&<RegionPitchBadge clip={clip} bpm={bpm} selected={selected} onChange={(change,label,key)=>actions.current.transpose?.(track.id,clip.id,change,label,key)}/>}{!repeat&&renaming?<InlineName value={clip.name} label="클립 이름" onDone={name=>actions.current.renameDone(clip.id,name)}/>:<span>{label}</span>}</div>
-    <div className="clip-preview">{displayClip.kind==='audio'&&asset?<Waveform peaks={asset.peaks} asset={asset} gain={displayClip.gain} fades={{fadeIn:displayClip.fadeIn,fadeOut:displayClip.fadeOut,inCurve:displayClip.fadeInCurve,outCurve:displayClip.fadeOutCurve}} color={repeat?'var(--loop-preview)':'var(--clip-preview-color)'} appearanceKey={waveformAppearance} sourceDuration={asset.duration} offsetSeconds={displayClip.offsetSeconds} durationSeconds={spanSeconds(tempo,start,start+length)}/>:<svg width="100%" height="100%" preserveAspectRatio="none" viewBox={`0 0 ${Math.max(.01,length)*20} 32`} aria-hidden="true">{repeat?<use href={`#${notePreviewId}`}/>:<g id={notePreviewId}>{notes.filter(n=>n.start<length).map(n=><rect key={n.id} x={n.start*20} y={3+(1-(n.pitch-min)/Math.max(12,max-min))*23} width={Math.max(.1,Math.min(n.duration,length-n.start)*20)} height={instrumentDef(track.instrument).isKit?4:2.5} rx=".5" fill="currentColor" opacity={.45+n.velocity*.5}/>)}</g>}</svg>}</div>
+    <div className="clip-preview">{displayClip.kind==='audio'&&asset?<Waveform peaks={asset.peaks} asset={asset} gain={displayClip.gain} fades={{fadeIn:displayClip.fadeIn,fadeOut:displayClip.fadeOut,inCurve:displayClip.fadeInCurve,outCurve:displayClip.fadeOutCurve}} color={repeat?'var(--loop-preview)':'var(--clip-preview-color)'} appearanceKey={waveformAppearance} sourceDuration={asset.duration} offsetSeconds={displayClip.offsetSeconds} durationSeconds={spanSeconds(tempo,start,start+length)}/>:densePreview?<MidiPreviewCanvas notes={notes} length={length} kit={kit} appearanceKey={waveformAppearance}/>:<svg width="100%" height="100%" preserveAspectRatio="none" viewBox={`0 0 ${Math.max(.01,length)*20} 32`} aria-hidden="true">{repeat?<use href={`#${notePreviewId}`}/>:<g id={notePreviewId}>{notes.filter(n=>n.start<length).map(n=><rect key={n.id} x={n.start*20} y={3+(1-(n.pitch-min)/Math.max(12,max-min))*23} width={Math.max(.1,Math.min(n.duration,length-n.start)*20)} height={kit?4:2.5} rx=".5" fill="currentColor" opacity={.45+n.velocity*.5}/>)}</g>}</svg>}</div>
     {pedalSpans.length>0&&<div className="clip-pedal" aria-hidden="true" title="서스테인 페달">{pedalSpans.map(([a,b])=><i key={a} style={{left:`${a/length*100}%`,width:`${(b-a)/length*100}%`}}/>)}</div>}
     {displayClip.kind==='audio'&&<ClipEnvelope clip={displayClip} widthPx={widthPx} tempo={tempo} asset={asset} showFades={ppb>=FADE_MIN_PPB} readOnly={repeat||!!preview} actions={envelopeActions}/>}
   </>

@@ -4,7 +4,8 @@
 .track-lane .timeline-clip .clip-title>span:first-of-type{overflow:hidden;text-overflow:ellipsis;padding-right:12px}
 .track-lane .timeline-clip .clip-preview{color:var(--clip-preview-color)}
 /* A region's border must not squeeze the waveform/note time axis inwards by two pixels. */
-.track-lane .timeline-clip .clip-preview,.clip-loop-content .clip-preview{margin-left:-1px;width:calc(100% + 2px)}
+.track-lane .timeline-clip .clip-preview,.clip-loop-content .clip-preview{position:relative;margin-left:-1px;width:calc(100% + 2px)}
+.midi-preview{position:absolute;top:0;display:block;height:100%;pointer-events:none}
 
 /* Selected = lighter track fill, with foreground chosen from that fill (V-03). */
 .track-lane .timeline-clip.clip-selected{--clip-text:var(--clip-selected-text);--clip-preview-color:var(--clip-text);background:color-mix(in srgb,var(--clip-color) 80%,#fff);border-color:color-mix(in srgb,var(--clip-color) 60%,#fff);box-shadow:0 0 0 1px color-mix(in srgb,var(--clip-color) 40%,transparent),0 1px 3px #0005}

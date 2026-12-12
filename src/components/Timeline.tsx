@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { Fragment, memo, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { freezeStatus } from '../core/freeze'
 import { TempoTrack, TEMPO_ROW_HEIGHT } from './TempoTrack'
 import { MeterTrack, METER_ROW_HEIGHT } from './MeterTrack'
@@ -183,7 +183,8 @@ function trackPointer(target:HTMLElement,pointerId:number,kind:string,handlers:{
 const isToggleClick=(e:{shiftKey:boolean;ctrlKey:boolean;metaKey:boolean})=>e.shiftKey||(MAC?e.metaKey:e.ctrlKey)
 const plainMods:ClickMods={range:false,toggle:false,trackOnly:false}
 
-export function Timeline(props:TimelineProps){
+/** Memoized so App state that is not a timeline input (dialogs, toasts, piano zoom) does not rebuild every region. */
+export const Timeline=memo(function Timeline(props:TimelineProps){
   const {project,assets,engine,focusedTrackId,selectedTrackIds,selectedClipIds,ui}=props
   const beatsPerBar=project.beatsPerBar,beatUnit=quarterNotesPerBeat(project.timeSignature)
   // Time-signature changes (docs/METER_MAP.md): bar lines, bar numbers and bar snapping go through the meter map.
@@ -852,7 +853,7 @@ export function Timeline(props:TimelineProps){
     {fileOver&&<div className="drop-overlay"><Icon name="wave" size={32}/><strong>오디오·MIDI를 프로젝트에 추가합니다</strong><span>MIDI는 편집 가능한 음표로 가져옵니다</span></div>}
     {menu&&<ContextMenu x={menu.x} y={menu.y} items={menu.items} label={menu.label} trigger={menu.trigger} onClose={()=>setMenu(null)}/>}
   </div>
-}
+})
 
 function Playhead({engine,ppb,scrollRef,uiRef,expectedScroll,markerRef,scrubBeat}:{engine:AudioEngine;ppb:number;scrollRef:React.RefObject<HTMLDivElement|null>;uiRef:React.RefObject<{catch:boolean;scrollInPlay:boolean;headerWidth:number}>;expectedScroll:React.RefObject<number|null>;markerRef:React.RefObject<HTMLDivElement|null>;scrubBeat:React.RefObject<number|null>}){
   const ref=useRef<HTMLDivElement>(null)
