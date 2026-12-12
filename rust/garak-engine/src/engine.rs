@@ -241,6 +241,15 @@ impl core::fmt::Debug for Controller {
     }
 }
 
+impl Drop for Controller {
+    fn drop(&mut self) {
+        // Retired reverbs are still addressable by the tail worker until this returns.
+        garak_dsp::fx::reverb::tail_suspend();
+        while self.retired.pop().is_some() {}
+        garak_dsp::fx::reverb::tail_resume();
+    }
+}
+
 /// Audio half. Never allocates, frees, locks or panics.
 pub struct Renderer {
     config: EngineConfig,
@@ -290,6 +299,20 @@ impl core::fmt::Debug for Renderer {
             .field("config", &self.config)
             .field("position", &self.position)
             .finish_non_exhaustive()
+    }
+}
+
+impl Drop for Renderer {
+    fn drop(&mut self) {
+        // The active graph (and any command still carrying one) can have a tail job queued.
+        // Hold the worker out across the free; resuming before the fields drop would let it
+        // pop a descriptor whose reverb is gone.
+        garak_dsp::fx::reverb::tail_suspend();
+        self.shared.store(core::ptr::null_mut(), Ordering::Release);
+        self.active.take();
+        self.deferred.take();
+        while self.commands.pop().is_some() {}
+        garak_dsp::fx::reverb::tail_resume();
     }
 }
 
@@ -585,12 +608,13 @@ impl Controller {
 
     /// Frees graphs and tracks the renderer retired (C++ `collectRetired`).
     pub fn collect(&mut self) {
-        // A retired graph may still have a tail-convolution job in flight. The worker finishes
-        // or drops that job before the graph is freed; live reverbs redo a dropped job inline.
+        // A retired graph may still have a tail-convolution job in flight. The worker stays
+        // out until the graph is freed; live reverbs redo a dropped job inline.
         if self.retired.peek().is_some() {
-            garak_dsp::fx::reverb::tail_barrier();
+            garak_dsp::fx::reverb::tail_suspend();
+            while self.retired.pop().is_some() {}
+            garak_dsp::fx::reverb::tail_resume();
         }
-        while self.retired.pop().is_some() {}
         self.cache.trim();
     }
 

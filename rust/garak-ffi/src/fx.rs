@@ -210,8 +210,21 @@ pub unsafe extern "C" fn garak_rs_reverb_prepare_kernels(
     i32::from(reverb::prepare_kernels(l, r, ir_len, k))
 }
 
-/// Drop queued tail jobs and wait until the worker is not inside one. The host calls this
-/// before freeing a graph, so a later thread cannot run a descriptor into freed memory.
+/// Keep the tail worker out of every job until [`garak_rs_reverb_tail_resume`]. The host calls
+/// this, frees the reverbs, then resumes. Resuming first lets the worker run a descriptor into
+/// memory the host has already freed (Windows native-engine access violation).
+#[unsafe(no_mangle)]
+pub extern "C" fn garak_rs_reverb_tail_suspend() {
+    reverb::tail_suspend();
+}
+
+/// Pairs with [`garak_rs_reverb_tail_suspend`].
+#[unsafe(no_mangle)]
+pub extern "C" fn garak_rs_reverb_tail_resume() {
+    reverb::tail_resume();
+}
+
+/// Quiesce the worker and let it continue. Does not cover a free that happens after it returns.
 #[unsafe(no_mangle)]
 pub extern "C" fn garak_rs_reverb_tail_barrier() {
     reverb::tail_barrier();

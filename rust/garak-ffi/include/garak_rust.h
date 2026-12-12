@@ -125,9 +125,13 @@ size_t garak_rs_reverb_kernel_len(size_t ir_len);
 /* FFTs any impulse response of ir_len frames (generated or cached). Returns 1 on success. */
 int32_t garak_rs_reverb_prepare_kernels(const float* left, const float* right, size_t ir_len, float* kernels,
                                         size_t kernels_len);
-/* Desktop tail thread: arm while the thread is alive, pump one Gardner tail job (1 if one ran). */
+/* Desktop tail thread: arm while the thread is alive, pump one Gardner tail job (1 if one ran).
+ * tail_suspend keeps the worker out of every job until tail_resume. Free reverb state only
+ * between those two calls. tail_barrier suspends and resumes immediately (no free in between). */
 void garak_rs_reverb_tail_arm(int32_t on);
 int32_t garak_rs_reverb_tail_pump(void);
+void garak_rs_reverb_tail_suspend(void);
+void garak_rs_reverb_tail_resume(void);
 void garak_rs_reverb_tail_barrier(void);
 uint64_t garak_rs_reverb_tail_late(void);
 

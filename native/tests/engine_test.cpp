@@ -461,6 +461,13 @@ void editsPreserveVoicesAndTails(){
   std::vector<float>first(1000*2);first[0]=first[1]=.2f;auto original=first;reverb->process(first.data(),1000);unchanged->process(original.data(),1000);
   allocations=deallocations=0;watchAllocations=true;replacement->takeStateFrom(*reverb);watchAllocations=false;check(!allocations&&!deallocations,"Reverb history transfer allocated or destroyed storage");
   std::vector<float>a(9000*2),b(9000*2);replacement->process(a.data(),9000);unchanged->process(b.data(),9000);checkSame(a,b,2e-6,"Reverb tail was lost at parameter graph transition");
+  // `edited` and `reference` are still alive, so the process-wide tail thread is armed. 1056 frames
+  // fills the 1024-point partition and stops before its slack elapses, leaving that job queued.
+  // Destroying the reverb here is what segfaulted on Windows MSVC when the worker popped it late.
+  for(int n=0;n<8;++n){
+    auto live=dsp::makeEffect("reverb",{{"amount",.8}},8000,120),next=dsp::makeEffect("reverb",{{"amount",.8}},8000,120);
+    std::vector<float>burst(1056*2);burst[0]=burst[1]=.2f;live->process(burst.data(),1056);next->takeStateFrom(*live);
+  }
 }
 
 void offlineConsistencyAndValidation(){

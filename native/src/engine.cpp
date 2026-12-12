@@ -43,8 +43,9 @@ namespace {
 extern "C" {
 void garak_rs_reverb_tail_arm(int on);
 int garak_rs_reverb_tail_pump(void);
-// Drops queued tail jobs and waits until the worker is outside one. Call before freeing reverbs.
-void garak_rs_reverb_tail_barrier(void);
+// Keeps the worker out of every job until garak_rs_reverb_tail_resume. Free reverbs in between.
+void garak_rs_reverb_tail_suspend(void);
+void garak_rs_reverb_tail_resume(void);
 }
 
 // Large reverb partitions run here, below the device callback (TIME_CRITICAL / time-constraint).
@@ -90,34 +91,38 @@ struct TailPump {
       garak_rs_reverb_tail_arm(1);
     }
   }
-  // The worker must be outside every job before the caller frees this engine's reverbs.
-  // Draining the queue leaves surviving engines' jobs QUEUED; their audio threads finish
-  // those same steps inline.
-  static void release() {
-    auto& s = shared();
-    std::lock_guard lock(s.mu);
-    if (s.users <= 0) return;
-    if (--s.users == 0) {
-      // Stop before the barrier. Otherwise the worker can pass the stop check, the
-      // barrier can return, and the worker can enter one more pump while this engine
-      // frees the reverbs. Windows native-engine dies there (access violation).
-      s.stop.store(true, std::memory_order_seq_cst);
-      garak_rs_reverb_tail_arm(0);
-      garak_rs_reverb_tail_barrier();
-      if (s.thread.joinable()) s.thread.join();
-    } else {
-      garak_rs_reverb_tail_barrier();
-    }
-  }
-  TailPump() { acquire(); live = true; }
-  void shutdown() noexcept {
+  bool held = false;
+  // Drop this engine's claim on the shared worker and keep that worker out of every job
+  // until resume(). The last user also joins the thread. Surviving engines' queued jobs are
+  // discarded; their audio threads finish those same steps inline.
+  //
+  // resume() must run only after this engine's reverbs are freed. The previous code resumed
+  // (cleared the hold) as soon as the worker had left its current pump, then freed. The worker
+  // can pass its hold check in that gap and run a job into the reverb it no longer owns.
+  // Windows native-engine dies there with an access violation, including while another engine
+  // still keeps the thread alive.
+  void suspend() noexcept {
     if (!live) return;
     live = false;
-    // Barrier runs before this returns, so a join failure must not be swallowed: the
-    // caller frees the reverbs next, and a still-running worker would use them.
-    release();
+    auto& s = shared();
+    std::lock_guard lock(s.mu);
+    if (s.users > 0 && --s.users == 0) {
+      s.stop.store(true, std::memory_order_seq_cst);
+      garak_rs_reverb_tail_arm(0);
+      garak_rs_reverb_tail_suspend();
+      if (s.thread.joinable()) s.thread.join();
+    } else {
+      garak_rs_reverb_tail_suspend();
+    }
+    held = true;
   }
-  ~TailPump() { shutdown(); }
+  void resume() noexcept {
+    if (!held) return;
+    held = false;
+    garak_rs_reverb_tail_resume();
+  }
+  TailPump() { acquire(); live = true; }
+  ~TailPump() { suspend(); resume(); }
 };
 
 
@@ -861,6 +866,9 @@ struct RenderEngine::Impl {
     HostTrack*runtime=nullptr;};
   std::uint32_t rate,maxBlock;
   PreparedProject*active=nullptr;
+  // Declared before `rust` so it is destroyed after that engine. If the destructor body
+  // suspends the tail worker and then throws, `rust` is freed while the worker is still held out.
+  TailPump tail;
   // The Rust engine (rust_engine.inc), created on the control thread at the first need with the offline flag then
   // set. The callback applies its commands up to `rustAllowed` (RustSync) and renders every block through it.
   std::unique_ptr<RustBackend> rust;
@@ -1010,12 +1018,10 @@ struct RenderEngine::Impl {
     std::int64_t position=0;std::uint32_t count=0,cursor=0,channels=0;bool playing=false;
   } block;
 
-  // Declared first so it is destroyed after the graphs if the destructor body is skipped.
-  TailPump tail;
   Impl(std::uint32_t r,std::uint32_t b,std::uint32_t capacity):rate(r),maxBlock(b),recordingCapacity(capacity){
     for(std::size_t i=0;i<maxInputLayout;++i){layout[i]=static_cast<std::uint8_t>(i);controlLayout[i]=layout[i];}
   }
-  ~Impl(){tail.shutdown();pool.reset();Command c;
+  ~Impl(){tail.suspend();pool.reset();Command c;
     const auto drop=[](Command& x){if(x.kind==Kind::Graph)delete x.graph;if(x.kind==Kind::Replace)delete x.runtime;};
     while(commands.pop(c))drop(c);
     if(deferred)drop(*deferred);
@@ -1023,7 +1029,9 @@ struct RenderEngine::Impl {
     while(retired.pop(p))delete p;
     HostTrack*t=nullptr;
     while(retiredTracks.pop(t))delete t;
-    delete active;}
+    delete active;
+    rust.reset();
+    tail.resume();}
   std::uint64_t enqueue(Command command) {
     command.ticket=nextTicket++;
     if(!commands.push(command)){commandOverflows.fetch_add(1,std::memory_order_relaxed);return 0;}return command.ticket;
