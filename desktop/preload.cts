@@ -1,5 +1,5 @@
 import electron = require('electron')
-import type { DesktopBridge, DesktopFile, DesktopFolderResult, DesktopSaveRequest, DesktopSaveResult } from './contracts.js'
+import type { DesktopBridge, DesktopFile, DesktopFolderResult, DesktopSaveRequest, DesktopSaveResult, DesktopUpdateStatus } from './contracts.js'
 
 const { contextBridge, ipcRenderer } = electron
 const version = process.argv.find(argument => argument.startsWith('--garak-version='))?.slice('--garak-version='.length) ?? 'unknown'
@@ -42,6 +42,15 @@ const bridge: DesktopBridge = {
     return () => { active = false; release() }
   },
   ready: () => { ipcRenderer.send('garak:ready') },
+  updates: {
+    subscribe(callback) {
+      const release = subscribe<DesktopUpdateStatus>('garak:update-status', callback)
+      ipcRenderer.send('garak:update-listen')
+      return release
+    },
+    check: (): Promise<DesktopUpdateStatus> => ipcRenderer.invoke('garak:update-check'),
+    quitAndInstall: (): Promise<boolean> => ipcRenderer.invoke('garak:update-install'),
+  },
 }
 
 contextBridge.exposeInMainWorld('garakDesktop', Object.freeze(bridge))

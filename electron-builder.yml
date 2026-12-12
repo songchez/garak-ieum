@@ -26,6 +26,12 @@ electronFuses:
   runAsNode: true
 npmRebuild: false
 compression: normal
+# GitHub Releases feed for electron-updater. Build scripts pass --publish never, so
+# electron-builder writes latest.yml and the NSIS blockmap without uploading them.
+publish:
+  provider: github
+  owner: songchez
+  repo: garak-ieum
 win:
   fileAssociations:
     - ext: garak
@@ -38,10 +44,15 @@ win:
   target:
     - target: nsis
       arch: [x64]
+  # Unsigned NSIS has no certificate subject. electron-updater 6 skips Authenticode
+  # verification when app-update.yml has no publisher name; do not add one yet.
+  verifyUpdateCodeSignature: false
   icon: public/brand/garak-ieum-mark.png
   executableName: 가락이음
   artifactName: Garak-Ieum-Setup-${version}-${arch}.${ext}
 mac:
+  # Windows is the only auto-update target. Keep macOS from publishing update metadata.
+  publish: null
   target:
     - target: dmg
       arch: [arm64]

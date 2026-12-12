@@ -8,17 +8,110 @@ import { releaseRepository, validVersion } from './release-config.mjs'
 
 export function releaseNames(version, commit) {
   if (!validVersion(version) || !/^[a-f0-9]{40}$/.test(commit)) throw new Error('Invalid release version or source commit.')
+  const windows = `Garak-Ieum-Setup-${version}-x64.exe`
   return {
-    windows: `Garak-Ieum-Setup-${version}-x64.exe`,
+    windows,
+    windowsBlockmap: `${windows}.blockmap`,
+    windowsUpdate: 'latest.yml',
     macos: `Garak-Ieum-Setup-${version}-arm64.dmg`,
     source: `Garak-Ieum-Source-${version}-${commit.slice(0, 12)}.zip`,
   }
 }
 
-export async function fileDigest(filename) {
-  const hash = createHash('sha256')
+async function hashFile(filename, algorithm, encoding) {
+  const hash = createHash(algorithm)
   for await (const chunk of createReadStream(filename)) hash.update(chunk)
-  return hash.digest('hex')
+  return hash.digest(encoding)
+}
+
+export async function fileDigest(filename) {
+  return hashFile(filename, 'sha256', 'hex')
+}
+
+const SHA512 = /^[A-Za-z0-9+/]+={0,2}$/
+
+function updateScalar(raw) {
+  const value = raw.trim()
+  if (!value || value === '~' || value === 'null' || value === '|' || value === '>' || /^[|>[&*![]/.test(value)) throw new Error('Windows update metadata is invalid.')
+  if (value.startsWith("'") && value.endsWith("'") && value.length >= 2) {
+    const inner = value.slice(1, -1)
+    if (inner.includes("'")) throw new Error('Windows update metadata is invalid.')
+    return inner
+  }
+  if (value.startsWith('"') && value.endsWith('"') && value.length >= 2) {
+    const inner = value.slice(1, -1)
+    if (inner.includes('\\') || inner.includes('"')) throw new Error('Windows update metadata is invalid.')
+    return inner
+  }
+  if (/^-?\d+$/.test(value)) {
+    const number = Number(value)
+    if (!Number.isSafeInteger(number)) throw new Error('Windows update metadata is invalid.')
+    return number
+  }
+  if (/[\s"'`#,&*!|>%@[\]{}]/.test(value) || value.includes(':')) throw new Error('Windows update metadata is invalid.')
+  return value
+}
+
+/** Accept electron-builder's latest.yml and reject any installer name other than the release exe. */
+export function parseWindowsUpdateMetadata(text, { version, installer }) {
+  if (typeof text !== 'string' || !text.trim() || text.length > 64 * 1024 || text.includes('\0') || text.includes('\t')) throw new Error('Windows update metadata is invalid.')
+  const files = []
+  const root = {}
+  let file = null
+  for (const raw of text.replace(/\r\n/g, '\n').split('\n')) {
+    if (!raw.trim()) { continue }
+    const item = /^ {2}- ([A-Za-z][A-Za-z0-9]*):[ ]?(.*)$/.exec(raw)
+    const nested = /^ {4}([A-Za-z][A-Za-z0-9]*):[ ]?(.*)$/.exec(raw)
+    const field = /^([A-Za-z][A-Za-z0-9]*):[ ]?(.*)$/.exec(raw)
+    if (item) {
+      file = {}
+      files.push(file)
+      file[item[1]] = updateScalar(item[2])
+      continue
+    }
+    if (nested) {
+      if (!file) throw new Error('Windows update metadata is invalid.')
+      if (Object.hasOwn(file, nested[1])) throw new Error('Windows update metadata is invalid.')
+      file[nested[1]] = updateScalar(nested[2])
+      continue
+    }
+    if (!field) throw new Error('Windows update metadata is invalid.')
+    file = null
+    if (field[1] === 'files') {
+      if (field[2].trim() || Object.hasOwn(root, 'files')) throw new Error('Windows update metadata is invalid.')
+      root.files = files
+      continue
+    }
+    if (Object.hasOwn(root, field[1])) throw new Error('Windows update metadata is invalid.')
+    root[field[1]] = updateScalar(field[2])
+  }
+  const entry = files[0]
+  if (!Object.hasOwn(root, 'files') || files.length !== 1 || !entry || root.version !== version || root.path !== installer || entry.url !== installer) {
+    throw new Error('Windows update metadata must name this release installer only.')
+  }
+  if (typeof entry.sha512 !== 'string' || !SHA512.test(entry.sha512) || entry.sha512 !== root.sha512) throw new Error('Windows update metadata SHA-512 is invalid.')
+  if (typeof entry.size !== 'number' || !Number.isSafeInteger(entry.size) || entry.size <= 0) throw new Error('Windows update metadata size is invalid.')
+  if (entry.blockMapSize != null && (typeof entry.blockMapSize !== 'number' || !Number.isSafeInteger(entry.blockMapSize) || entry.blockMapSize <= 0)) {
+    throw new Error('Windows update metadata blockmap size is invalid.')
+  }
+  return { version, installer, sha512: entry.sha512, size: entry.size }
+}
+
+export async function readWindowsUpdateMetadata(directory, names, version) {
+  const metadata = parseWindowsUpdateMetadata(await readFile(path.join(directory, names.windowsUpdate), 'utf8'), { version, installer: names.windows })
+  const installer = await regularFile(path.join(directory, names.windows))
+  if (installer.size !== metadata.size || await hashFile(path.join(directory, names.windows), 'sha512', 'base64') !== metadata.sha512) {
+    throw new Error('Windows update metadata does not match the installer bytes.')
+  }
+  const blockmap = path.join(directory, names.windowsBlockmap)
+  await regularFile(blockmap)
+  const handle = await open(blockmap, 'r')
+  try {
+    const header = Buffer.alloc(2)
+    const read = await handle.read(header, 0, 2, 0)
+    if (read.bytesRead !== 2 || header[0] !== 0x1f || header[1] !== 0x8b) throw new Error('Windows update blockmap must be gzip-compressed.')
+  } finally { await handle.close() }
+  return metadata
 }
 
 async function regularFile(filename, maxBytes = Number.MAX_SAFE_INTEGER) {
@@ -112,12 +205,12 @@ export async function readSourceIdentity(filename, { version, commit, archive })
 const documents = ['SOURCE.txt', 'LICENSE.txt', 'THIRD_PARTY_NOTICES.txt']
 const normalizedText = value => value.replace(/\r\n/g, '\n')
 
-async function inspectPlatform(directory, installer, source, sums) {
-  const expected = [installer, source, sums, ...documents].sort()
+async function inspectPlatform(directory, installer, source, sums, extras = []) {
+  const expected = [installer, source, sums, ...documents, ...extras].sort()
   const found = (await readdir(directory)).sort()
   if (JSON.stringify(expected) !== JSON.stringify(found)) throw new Error(`Incomplete or unexpected files in ${path.basename(directory)} artifact.`)
-  for (const name of expected) await regularFile(path.join(directory, name), documents.includes(name) || name === sums ? 8 * 1024 * 1024 : Number.MAX_SAFE_INTEGER)
-  const checksums = parseChecksums(await readFile(path.join(directory, sums), 'utf8'), [installer, source])
+  for (const name of expected) await regularFile(path.join(directory, name), documents.includes(name) || name === sums || name.endsWith('.yml') ? 8 * 1024 * 1024 : Number.MAX_SAFE_INTEGER)
+  const checksums = parseChecksums(await readFile(path.join(directory, sums), 'utf8'), [installer, source, ...extras])
   for (const [name, expectedHash] of checksums) {
     if (await fileDigest(path.join(directory, name)) !== expectedHash) throw new Error(`SHA-256 mismatch for ${name}.`)
   }
@@ -126,7 +219,8 @@ async function inspectPlatform(directory, installer, source, sums) {
 
 export async function stageReleaseAssets({ version, commit, windowsDirectory, macosDirectory, outputDirectory }) {
   const names = releaseNames(version, commit)
-  const windows = await inspectPlatform(windowsDirectory, names.windows, names.source, 'SHA256SUMS.txt')
+  await readWindowsUpdateMetadata(windowsDirectory, names, version)
+  const windows = await inspectPlatform(windowsDirectory, names.windows, names.source, 'SHA256SUMS.txt', [names.windowsUpdate, names.windowsBlockmap])
   const macos = await inspectPlatform(macosDirectory, names.macos, names.source, 'SHA256SUMS-macos-arm64.txt')
   if (windows.get(names.source) !== macos.get(names.source)) throw new Error('Windows and macOS source ZIPs differ; both builds must use the exact same source.')
   await readSourceIdentity(path.join(windowsDirectory, names.source), { version, commit, archive: names.source })
@@ -141,6 +235,8 @@ export async function stageReleaseAssets({ version, commit, windowsDirectory, ma
   await mkdir(outputDirectory, { recursive: true })
   if ((await readdir(outputDirectory)).length) throw new Error('Release staging directory must be empty; existing files are never replaced.')
   await copyFile(path.join(windowsDirectory, names.windows), path.join(outputDirectory, names.windows))
+  await copyFile(path.join(windowsDirectory, names.windowsUpdate), path.join(outputDirectory, names.windowsUpdate))
+  await copyFile(path.join(windowsDirectory, names.windowsBlockmap), path.join(outputDirectory, names.windowsBlockmap))
   await copyFile(path.join(macosDirectory, names.macos), path.join(outputDirectory, names.macos))
   await copyFile(path.join(windowsDirectory, names.source), path.join(outputDirectory, names.source))
   for (const [name, content] of texts) await writeFile(path.join(outputDirectory, name), content, { flag: 'wx' })

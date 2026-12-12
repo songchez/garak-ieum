@@ -137,15 +137,23 @@ jobs:
 
       - name: Calculate installer and source checksums
         run: |
-          $desktopInstallers = @(Get-ChildItem -LiteralPath release -Filter '*.exe' -File | Sort-Object Name)
-          if ($desktopInstallers.Count -eq 0) {
-            throw 'The Windows installer was not produced.'
+          $desktopInstallers = @(Get-ChildItem -LiteralPath release -Filter 'Garak-Ieum-Setup-*-x64.exe' -File | Sort-Object Name)
+          if ($desktopInstallers.Count -ne 1) {
+            throw 'Exactly one Windows installer is required.'
+          }
+          $desktopBlockmap = Get-Item -LiteralPath (Join-Path release "$($desktopInstallers[0].Name).blockmap") -ErrorAction SilentlyContinue
+          if ($null -eq $desktopBlockmap) {
+            throw 'The Windows installer blockmap was not produced.'
+          }
+          $desktopUpdate = Get-Item -LiteralPath (Join-Path release 'latest.yml') -ErrorAction SilentlyContinue
+          if ($null -eq $desktopUpdate) {
+            throw 'latest.yml was not produced.'
           }
           $desktopSources = @(Get-ChildItem -LiteralPath release -Filter 'Garak-Ieum-Source-*.zip' -File | Sort-Object Name)
           if ($desktopSources.Count -ne 1) {
             throw 'Exactly one matching project source archive is required.'
           }
-          $desktopChecksums = @($desktopInstallers) + @($desktopSources) | ForEach-Object {
+          $desktopChecksums = @($desktopInstallers[0], $desktopBlockmap, $desktopUpdate) + @($desktopSources) | ForEach-Object {
             $desktopHash = (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
             '{0}  {1}' -f $desktopHash, $_.Name
           }
@@ -157,6 +165,8 @@ jobs:
           name: garak-ieum-windows-x64-${{ github.sha }}
           path: |
             release/*.exe
+            release/*.exe.blockmap
+            release/latest.yml
             release/Garak-Ieum-Source-*.zip
             release/SOURCE.txt
             release/LICENSE.txt
