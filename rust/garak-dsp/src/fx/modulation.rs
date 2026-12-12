@@ -460,3 +460,94 @@ impl Kernel for Tremolo {
         self.phase = 0.0;
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::{Kernel, Phaser, TAU};
+    use crate::math;
+    use crate::params::{EffectKind, ParamSet};
+    use crate::{PI, std_min};
+
+    /// Scalar all-pass ladder, one channel at a time: the same operations as [`Phaser::frame`],
+    /// which runs both channels in `F2`.
+    struct ScalarPhaser {
+        sample_rate: f64,
+        step: f64,
+        phase: f64,
+        depth: f64,
+        feedback: f64,
+        mix: f64,
+        state: [[f64; 6]; 2],
+        last: [f64; 2],
+    }
+
+    impl ScalarPhaser {
+        fn new(sample_rate: f64, p: &ParamSet) -> Self {
+            let rate = p.get(0);
+            Self {
+                sample_rate,
+                step: 2.0 * PI * rate / sample_rate,
+                phase: 0.0,
+                depth: p.get(1),
+                feedback: p.get(2),
+                mix: p.get(3),
+                state: [[0.0; 6]; 2],
+                last: [0.0; 2],
+            }
+        }
+
+        fn coefficient(&self, offset: f64) -> f64 {
+            let lfo = 0.5 + 0.5 * math::sin(self.phase + offset);
+            let frequency = 200.0 * math::pow(16.0, 0.5 + (lfo - 0.5) * self.depth);
+            let t = math::tan(PI * std_min(frequency, self.sample_rate * 0.45) / self.sample_rate);
+            (t - 1.0) / (t + 1.0)
+        }
+
+        fn frame(&mut self, xl: f32, xr: f32) -> (f32, f32) {
+            let a = [self.coefficient(0.0), self.coefficient(PI / 2.0)];
+            let x = [f64::from(xl), f64::from(xr)];
+            let mut y = [0.0; 2];
+            for c in 0..2 {
+                y[c] = x[c] + self.feedback * self.last[c];
+                for z in &mut self.state[c] {
+                    let output = a[c] * y[c] + *z;
+                    *z = y[c] - a[c] * output;
+                    if z.abs() < 1e-30 {
+                        *z = 0.0;
+                    }
+                    y[c] = output;
+                }
+                self.last[c] = y[c];
+            }
+            let dry = 1.0 - 0.5 * self.mix;
+            let wet = 0.5 * self.mix;
+            let out = (x[0] * dry + wet * y[0], x[1] * dry + wet * y[1]);
+            self.phase += self.step;
+            if self.phase >= TAU {
+                self.phase -= TAU;
+            }
+            (out.0 as f32, out.1 as f32)
+        }
+    }
+
+    #[test]
+    fn phaser_lanes_match_the_scalar_ladder_bits() {
+        let sr = 48_000.0;
+        let params = ParamSet::from_values(EffectKind::Phaser, &[0.8, 0.85, 0.55, 0.7]);
+        let mut lanes = Phaser::new(sr, &params);
+        let mut scalar = ScalarPhaser::new(sr, &params);
+        let mut seed = 12345u32;
+        let mut noise = || {
+            seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            f64::from(seed) / 4_294_967_296.0 * 2.0 - 1.0
+        };
+        for n in 0..20_000 {
+            let scale = if n > 15_000 { 1e-20 } else { 1.0 };
+            let (l, r) = ((noise() * 1.3 * scale) as f32, (noise() * 0.4 * scale) as f32);
+            let (al, ar) = lanes.frame(l, r);
+            let (bl, br) = scalar.frame(l, r);
+            assert_eq!(al.to_bits(), bl.to_bits(), "left frame {n}");
+            assert_eq!(ar.to_bits(), br.to_bits(), "right frame {n}");
+        }
+    }
+}
