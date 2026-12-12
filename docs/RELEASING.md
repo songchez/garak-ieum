@@ -117,7 +117,7 @@ https://github.com/songchez/garak-ieum/releases/download/v0.1.2/Garak-Ieum-Setup
 
 - Windows는 x64 설치 EXE, Mac은 Apple Silicon arm64 DMG만 배포합니다.
 - 현재 Windows 설치 파일에는 신뢰된 배포자 서명이 없고, Mac은 ad-hoc 서명으로 Developer ID 서명·공증이 적용되어 있지 않습니다. 공개 여부와 코드 서명 여부는 별도이며, 이 상태는 릴리스 본문에도 표시합니다.
-- 패키징된 Windows 앱은 GitHub Releases의 `latest.yml`로 업데이트를 확인합니다. 받는 동안에는 작업을 중단하지 않고, 사용자가 저장한 뒤 다시 시작하거나 앱을 정상 종료할 때 설치합니다. macOS·브라우저 빌드는 이 경로를 쓰지 않습니다. 설치 파일은 아직 서명되지 않으므로 게시자 이름 없이 서명 검증을 건너뜁니다.
+- 패키징된 Windows 앱은 GitHub Releases의 `latest.yml`로 업데이트를 확인하며, 개발 프리뷰(prerelease)도 봅니다. 버전은 `0.3.8`처럼 접미사 없는 SemVer이고 업데이트 채널은 비워 둡니다. 받는 동안에는 작업을 중단하지 않고, 사용자가 저장한 뒤 다시 시작하거나 앱을 정상 종료할 때 설치합니다. macOS·브라우저 빌드는 이 경로를 쓰지 않습니다. 설치 파일은 아직 서명되지 않으므로 게시자 이름 없이 서명 검증을 건너뜁니다.
 - 소스 ZIP은 앱 설치용이 아니라 GPL 소스 제공 및 개발·수정용입니다. 설치는 EXE/DMG를 사용합니다.
 
 ## 구현과 검증
