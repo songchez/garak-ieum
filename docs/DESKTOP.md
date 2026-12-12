@@ -91,7 +91,7 @@ powershell -ExecutionPolicy Bypass -File scripts/setup-rust.ps1   # 한 번만
 pnpm desktop:dev
 ```
 
-`pnpm desktop:dev`는 로컬에서 반복할 때 쓰는 명령입니다. 네이티브 호스트는 별도 빌드 트리에서 release 설정을 덮어 씁니다(opt-level 2, LTO 없음, 증분 컴파일). 워크스페이스 `[profile.release]`는 그대로입니다. 네이티브·Rust 입력이 이전과 같으면 구성·컴파일·설치를 건너뜁니다. CTest는 돌리지 않습니다. 화면은 `tsc`와 Vite만 빌드하며, 웹용 `garak-engine.wasm`(fat LTO)과 라이선스 고지 재생성은 하지 않습니다. 데스크톱은 `garak-audio-host`와 `garak-ffi`로 소리를 내므로 이 모듈이 없어도 창이 뜨고 재생·편집이 됩니다. 정보 창에서 GPL·제3자·소스 안내를 열려면 먼저 `pnpm licenses:prepare`를 실행하세요. 배포용 `pnpm build`, `desktop:pack`, `desktop:build`, `desktop:build:mac`은 그대로 release 프로필, CTest, wasm 크기 예산, 라이선스 고지를 유지합니다. 네이티브 호스트는 Rust 없이 빌드할 수 없습니다([Rust 오디오 코어](RUST.md#빌드와-rust-없는-개발)). 소스를 수정한 뒤 같은 명령을 다시 실행하면 바뀐 부분만 다시 빌드합니다.
+`pnpm desktop:dev`는 로컬에서 반복할 때 쓰는 명령입니다. 네이티브 호스트는 별도 빌드 트리에서 release 설정을 덮어 씁니다(opt-level 2, LTO 없음, 증분 컴파일). 워크스페이스 `[profile.release]`는 그대로입니다. 네이티브·Rust 입력이 이전과 같으면 구성·컴파일·설치를 건너뜁니다. CTest는 돌리지 않습니다. 화면은 `tsc`와 Vite만 빌드하며 라이선스 고지 재생성은 하지 않습니다. 소리는 `garak-audio-host`와 `garak-ffi`가 냅니다. 정보 창에서 GPL·제3자·소스 안내를 열려면 먼저 `pnpm licenses:prepare`를 실행하세요. 배포용 `pnpm build`, `desktop:pack`, `desktop:build`, `desktop:build:mac`은 release 프로필, CTest, 라이선스 고지를 유지합니다. 네이티브 호스트는 Rust 없이 빌드할 수 없습니다([Rust 오디오 코어](RUST.md#빌드와-rust-없는-개발)). 소스를 수정한 뒤 같은 명령을 다시 실행하면 바뀐 부분만 다시 빌드합니다.
 
 Windows 설치물은 **Visual Studio 2022 또는 Build Tools 2022의 C++ 데스크톱 개발 도구와 Windows SDK**를 준비한 Windows에서 빌드합니다. **CMake 3.25 이상**도 필요합니다. 네이티브 오디오와 MCP 실행 파일을 컴파일하고 ASIO·VST3·miniaudio·JSON 소스는 [고정 manifest](../native/dependencies.lock.json)의 SHA-256을 검사합니다. 대응 소스 ZIP의 `native/dependency-sources/` archive를 우선 사용합니다. 설치 파일을 받아 사용하는 사람에게는 이 개발 도구가 필요하지 않습니다.
 

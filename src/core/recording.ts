@@ -29,7 +29,7 @@ export interface RecordingDraftPlacement {
   elapsedSeconds: number
 }
 
-/** Match the start chosen by WebAudioEngine.play() when the transport is stopped. */
+/** Match the start chosen by the native engine when the transport is stopped. */
 export function recordingStartBeat(project: Project, transportBeat: number): number {
   const beat = normalizedStart(project, transportBeat)
   return !loopRange(project) && beat >= project.lengthBeats ? 0 : beat
@@ -105,7 +105,7 @@ export interface TakeCallbacks {
   onComplete(results: TakeResult[]): void
   onError?(error: Error): void
 }
-/** The single-take recorders (AudioRecording, NativeRecording) as the take flow uses them. */
+/** The single-take recorder (NativeRecording) as the take flow uses it. */
 export interface SingleCapture {
   start(): void | Promise<void>
   stop(): void
@@ -172,23 +172,11 @@ export function createTakeCapture(engine: MultiTakeEngine, trackIds: readonly st
   }
 }
 
-/**
- * A browser MediaRecorder records the whole input stream; the track's chosen channel(s) are taken out
- * after decoding. Returns null when nothing needs to change or the recording lacks a chosen channel
- * (the browser or codec may deliver fewer channels than the device has; the full take is kept then).
- */
-export function selectInputChannels(buffer: Pick<AudioBuffer, 'numberOfChannels' | 'getChannelData'>, channels: readonly number[] | undefined): Float32Array[] | null {
-  if (!channels?.length || channels.some(channel => channel >= buffer.numberOfChannels)) return null
-  if (channels.length === buffer.numberOfChannels && channels.every((channel, index) => channel === index)) return null
-  return channels.map(channel => buffer.getChannelData(channel).slice())
-}
-
 /** One part of a combined pass: the tracks it records and how to create it with its own callbacks. */
 export interface TakeCapturePart { trackIds: readonly string[]; create(callbacks: TakeCallbacks): TakeCapture }
 
 /**
- * Several recorders as one pass (a browser records routed tracks from the graph and one physical input
- * with MediaRecorder): they start and stop together and complete once, with every take's result.
+ * Several recorders as one pass: they start and stop together and complete once, with every take's result.
  */
 export function combineTakeCaptures(parts: readonly TakeCapturePart[], callbacks: TakeCallbacks): TakeCapture {
   if (!parts.length) throw new Error('녹음할 트랙이 없습니다.')
@@ -213,18 +201,5 @@ export function combineTakeCaptures(parts: readonly TakeCapturePart[], callbacks
       const index = parts.findIndex(part => part.trackIds.includes(trackId))
       return index < 0 ? null : captures[index].startFrameOf(trackId)
     },
-  }
-}
-
-/** Wraps a RecordingSession (several takes, one lifetime) as a TakeCapture. */
-export function sessionCapture(session: RecordingSession): TakeCapture {
-  return {
-    start: async () => { await session.start() },
-    stop: () => session.stop(),
-    dispose: () => session.dispose(),
-    get startedAtMs() { return session.startedAtMs },
-    get elapsedSeconds() { return session.elapsedSeconds },
-    get compensationKnown() { return session.compensationKnown ?? null },
-    startFrameOf: trackId => session.startFrameOf?.(trackId) ?? session.startFrame ?? null,
   }
 }

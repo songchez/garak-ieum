@@ -14,7 +14,7 @@ const params = new URLSearchParams(location.search)
 const noop = () => {}
 let beat = 6, playing = params.get('play') === '1', last = performance.now()
 const fakeEngine: AudioEngine = {
-  kind: 'web-audio',
+  kind: 'native',
   setProject: noop, setAssets: noop, resume: async () => {}, play: async () => { playing = true }, pause: () => { playing = false }, stop: () => { playing = false; beat = 0 }, seek: b => { beat = b },
   previewNote: async () => {}, decodeAsset: () => Promise.reject(new Error('fake')), exportWav: () => Promise.reject(new Error('fake')),
   subscribe: () => noop,

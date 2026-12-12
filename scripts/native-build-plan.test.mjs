@@ -71,11 +71,12 @@ describe('native build plan', () => {
 })
 
 describe('release scripts stay on the full build', () => {
-  it('splits only the local dev loop away from wasm, licenses, release rust and ctest', async () => {
+  it('splits only the local dev loop away from licenses, release rust and ctest', async () => {
     const pkg = JSON.parse(await readFile(path.join(root, 'package.json'), 'utf8'))
     const scripts = pkg.scripts
-    expect(scripts.dev).toBe('vite --host 0.0.0.0')
-    expect(scripts.build).toBe('pnpm licenses:prepare && node scripts/rust.mjs web-build && tsc -b && vite build')
+    expect(scripts.build).toBe('pnpm licenses:prepare && tsc -b && vite build')
+    expect(scripts.build).not.toContain('web-build')
+    expect(scripts['rust:wasm']).toBeUndefined()
     expect(scripts['build:desktop-dev']).toBe('tsc -b && vite build')
     expect(scripts['desktop:prepare']).toBe('pnpm run native:build && pnpm run build && pnpm run mcp:build && pnpm run desktop:compile')
     expect(scripts['desktop:prepare:dev']).toBe('node scripts/build-native-audio.mjs --dev --no-tests && pnpm run build:desktop-dev && pnpm run mcp:build && pnpm run desktop:compile')
@@ -92,7 +93,8 @@ describe('release scripts stay on the full build', () => {
   it('leaves the release cargo profile untouched and overrides it only for local desktop builds', async () => {
     const cargo = await readFile(path.join(root, 'rust/Cargo.toml'), 'utf8')
     expect(cargo).not.toContain('[profile.dev-native]')
-    const release = cargo.slice(cargo.indexOf('[profile.release]'), cargo.indexOf('[profile.wasm]'))
+    const releaseStart = cargo.indexOf('[profile.release]')
+    const release = cargo.slice(releaseStart, cargo.indexOf('\n[', releaseStart + 1) === -1 ? undefined : cargo.indexOf('\n[', releaseStart + 1))
     expect(release).toContain('opt-level = 3')
     expect(release).toContain('lto = "thin"')
     expect(release).toContain('codegen-units = 1')

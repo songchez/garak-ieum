@@ -51,6 +51,10 @@ jobs:
     env:
       CI: 'true'
       CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+      # Download caches only. The release build still compiles, tests and packages; these
+      # directories never replace the installer or skip native:test / desktop:test.
+      ELECTRON_CACHE: ${{ github.workspace }}/.cache/electron
+      ELECTRON_BUILDER_CACHE: ${{ github.workspace }}/.cache/electron-builder
       # The native build's ctest includes the vintage instruments' CPU budget (8 voices < 3 % of one core). On
       # shared installer runners it is reported, not enforced; rust.yml enforces it. Parity is always enforced.
       GARAK_CPU_GATES: report
@@ -72,6 +76,14 @@ jobs:
           version: '11.25.0'
           run_install: false
 
+      - name: Cache Electron downloads
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            .cache/electron
+            .cache/electron-builder
+          key: electron-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('pnpm-lock.yaml') }}
+
       - name: Install locked dependencies
         run: pnpm install --frozen-lockfile
 
@@ -82,6 +94,14 @@ jobs:
       - name: Install the pinned Rust toolchain
         shell: pwsh
         run: ./scripts/setup-rust.ps1 -SkipVerify
+
+      # Cargo artifacts for garak-ffi. Release builds still run cmake, ctest and packaging
+      # (GARAK_NATIVE_REUSE=0); unchanged crates are not recompiled.
+      - name: Cache Cargo registry and garak-ffi build
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: rust -> ../build/native-work/rust-target
+          cache-on-failure: true
 
       # Validation builds reuse the native host when native sources, its build scripts and CMake
       # are unchanged (most pushes only touch src/). Release builds always compile from scratch.

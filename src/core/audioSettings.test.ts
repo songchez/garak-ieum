@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
-  AUDIO_SETTINGS_STORAGE_KEY, DEFAULT_AUDIO_SETTINGS, inputConstraints, loadAudioSettings, nativeInputChannelList, nativeInputProfile, nativeOutputProfile,
+  AUDIO_SETTINGS_STORAGE_KEY, DEFAULT_AUDIO_SETTINGS, loadAudioSettings, nativeInputChannelList, nativeInputProfile, nativeOutputProfile,
   normalizeAudioSettings, normalizeDeviceProfile, parseRecordingOffsetFrames, recordingOffsetMs, saveAudioSettings,
 } from './audioSettings'
 
@@ -28,19 +28,6 @@ describe('local audio preferences', () => {
     vi.stubGlobal('localStorage', { getItem: () => { throw new Error('denied') }, setItem: () => { throw new Error('full') } })
     expect(saveAudioSettings(settings)).toBe(false)
     expect(loadAudioSettings()).toEqual(DEFAULT_AUDIO_SETTINGS)
-  })
-})
-
-describe('capture constraints', () => {
-  it('requires the selected input identity and requests channel count, rate and processing independently', () => {
-    expect(inputConstraints({ ...DEFAULT_AUDIO_SETTINGS, inputDeviceId: 'usb-interface', inputChannels: 2, echoCancellation: true }, 96000)).toEqual({ audio: {
-      deviceId: { exact: 'usb-interface' }, channelCount: { ideal: 2 }, sampleRate: { ideal: 96000 },
-      echoCancellation: true, noiseSuppression: false, autoGainControl: false,
-    } })
-  })
-
-  it('does not invent a device, input rate, port or buffer size for system-default capture', () => {
-    expect(inputConstraints(DEFAULT_AUDIO_SETTINGS)).toEqual({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false } })
   })
 })
 

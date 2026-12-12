@@ -5,7 +5,7 @@
 # 2. Without Visual Studio C++ tools, makes x86_64-pc-windows-gnu the default host: Rust's GNU
 #    toolchain ships its own MinGW linker, so nothing else is needed. With VS, MSVC is kept.
 # 3. Installs exactly the toolchain pinned in rust/rust-toolchain.toml (minimal profile,
-#    rustfmt, clippy, wasm32 target) and verifies with `cargo test`.
+#    rustfmt, clippy) and verifies with `cargo test`.
 # Safe to re-run.
 [CmdletBinding()]
 param([switch]$SkipVerify)
@@ -61,8 +61,6 @@ try {
   if ($LASTEXITCODE -ne 0) { & rustup show active-toolchain; if ($LASTEXITCODE -ne 0) { throw 'toolchain install failed' } }
   & rustc --version
   & cargo --version
-  $targets = & rustup target list --installed
-  if (-not ($targets -contains 'wasm32-unknown-unknown')) { & rustup target add wasm32-unknown-unknown }
   if (-not $SkipVerify) {
     Write-Host 'Verifying: cargo test --workspace'
     & cargo test --workspace --quiet
@@ -71,5 +69,5 @@ try {
 } finally { Pop-Location }
 
 Write-Host ''
-Write-Host 'Rust is ready. Daily commands: pnpm rust:test | pnpm rust:wasm | pnpm rust:check'
+Write-Host 'Rust is ready. Daily commands: pnpm rust:test | pnpm rust:build | pnpm rust:check'
 Write-Host "Open a new terminal (or add $cargoBin to PATH) to use cargo directly."

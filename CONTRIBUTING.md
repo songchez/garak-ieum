@@ -11,12 +11,12 @@
 
 ## 개발 환경
 
-빌드에 필요한 도구와 명령은 [README의 소스에서 빌드하기](README.md#소스에서-빌드하기)에 있습니다. 가장 빠르게 시작하려면 브라우저 버전을 씁니다.
+빌드에 필요한 도구와 명령은 [README의 소스에서 빌드하기](README.md#소스에서-빌드하기)에 있습니다. 앱은 데스크톱 전용입니다.
 
 ```bash
 pnpm install --frozen-lockfile
-pnpm rust:wasm   # 처음 한 번 (Rust 툴체인 필요)
-pnpm dev
+sh scripts/setup-rust.sh   # Windows는 scripts/setup-rust.ps1
+pnpm desktop:dev
 ```
 
 ## 코드 기여 순서

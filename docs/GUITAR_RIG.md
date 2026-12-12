@@ -37,7 +37,7 @@
 
 ### 튜너 지원 범위
 
-- **웹(브라우저) 엔진:** 통합 엔진이 랙을 렌더하고, 편집 화면이 튜너를 보는 동안 엔진이 튜너 위치로 들어오는 신호를 분석 탭으로 보냅니다(`GuitarRig::process_interleaved_tap`). 편집 화면이 열려 있고 튜너가 켜져 있을 때만 약 60 ms마다 [pitch-editor 분석](../src/devices/pitch-editor/analysis.ts)과 같은 YIN 방식(누적 평균 정규화 차분, 임계값 0.15, 포물선 보간, 12 kHz로 다운샘플)으로 음정을 찾습니다(창 4096프레임, 50 kHz 초과는 8192). 기준음은 A4 = 440 Hz이고 범위는 40–1600 Hz입니다. 페달의 어두운 화면에 음 이름·옥타브·센트 바늘을 표시하고(±3센트 이내면 초록색), 옆 정보 칸에 주파수와 센트 값을 표시합니다. 탭이 아직 오지 않았으면 “엔진 대기 중”, 소리가 없으면 “줄을 튕겨 주세요”를 표시합니다. 내보내기용 오프라인 렌더링은 튜너 화면에 연결하지 않습니다. `scripts/guitar-rig-smoke.mjs`(CI `checks.yml`)가 엔진 탭으로 110 Hz를 읽는지 확인합니다.
+- **웹(브라우저) 엔진:** 통합 엔진이 랙을 렌더하고, 편집 화면이 튜너를 보는 동안 엔진이 튜너 위치로 들어오는 신호를 분석 탭으로 보냅니다(`GuitarRig::process_interleaved_tap`). 편집 화면이 열려 있고 튜너가 켜져 있을 때만 약 60 ms마다 [pitch-editor 분석](../src/devices/pitch-editor/analysis.ts)과 같은 YIN 방식(누적 평균 정규화 차분, 임계값 0.15, 포물선 보간, 12 kHz로 다운샘플)으로 음정을 찾습니다(창 4096프레임, 50 kHz 초과는 8192). 기준음은 A4 = 440 Hz이고 범위는 40–1600 Hz입니다. 페달의 어두운 화면에 음 이름·옥타브·센트 바늘을 표시하고(±3센트 이내면 초록색), 옆 정보 칸에 주파수와 센트 값을 표시합니다. 탭이 아직 오지 않았으면 “엔진 대기 중”, 소리가 없으면 “줄을 튕겨 주세요”를 표시합니다. 내보내기용 오프라인 렌더링은 튜너 화면에 연결하지 않습니다. 튜너 신호는 네이티브 골든 테스트 `native-rust-parity`가 검사합니다. 브라우저 스모크는 WASM 엔진과 함께 제거했습니다.
 - **데스크톱(네이티브) 엔진:** 튜너를 켜면 같은 방식으로 출력을 음소거합니다. 네이티브 엔진에서 UI로 분석 데이터를 보내는 경로가 아직 없으므로 음정을 추정하거나 꾸며 내지 않고, 화면에 “데스크톱 엔진에서는 아직 지원되지 않음”을 표시합니다.
 
 장비 이름은 계열을 떠올리게 하는 가락이음 자체 이름이며 실제 제품명·상표가 아닙니다. 저장값 0–2는 기존 Clean/Crunch/Lead, Compact/Open/Stack, Dynamic/Ribbon/Condenser와 같고 3–4가 추가 모델이라 기존 프로젝트의 소리는 바뀌지 않습니다. 캐비닛과 마이크는 **자체 알고리즘에 의한 음색 모델**입니다. 특정 제조사 장비의 회로 복각, 실측 임펄스 응답(IR), Neural Amp Modeler 캡처를 포함하지 않습니다. 마이크 위치·거리는 음색 조절값이며 실제 센티미터 측정치가 아닙니다. UI도 해당 방식으로 표시합니다.
@@ -55,7 +55,7 @@
 
 기타 앰프 DSP는 데스크톱과 웹이 함께 쓰는 Rust 커널([`rust/garak-dsp/src/fx/guitar/`](../rust/garak-dsp/src/fx/guitar/))입니다. 데스크톱은 통합 Rust 엔진이 이 커널을 트랙 인서트로 렌더하며, ASIO/WASAPI/Core Audio 입력 모니터링, 녹음한 리전 재생, WAV 내보내기에 같은 모듈을 사용합니다. 녹음 파일에는 입력 원본을 보존하고, 재생·출력할 때 현재 앰프 설정을 적용합니다. 네이티브 호스트나 효과 처리가 실패하면 오류를 표시합니다. [RUST 2단계](RUST.md#2단계-기타-랙)
 
-웹은 AudioWorklet의 Rust 엔진(`garak-engine.wasm`)이 같은 커널로 랙을 렌더합니다. 웹에는 대체 경로가 없습니다: 0.3.3에서 Web Audio 랙·TS 랙 DSP·`garak-dsp.wasm` 랙 워크릿을 삭제했고, 엔진 모듈을 불러오지 못하면 오디오 설정이 오류로 실패합니다. 튜너 표시는 엔진의 분석 탭에서 읽습니다. 이전 C++ 랙(`native/src/dsp.cpp`)은 0.3.3에서 삭제했고, 그 출력은 `native/tests/golden/rust-kernels.golden`의 골든 레퍼런스로 남아 Rust 랙을 검사합니다. 웹 랙 확인은 `node scripts/guitar-rig-smoke.mjs`(엔진으로 pre-master 렌더)와 `src/audio/rust/effects.test.ts`(프리셋 전부, 마이크 변경이 소리를 바꾸는지)가 합니다.
+브라우저 WASM 호스트는 제거했습니다. 랙은 네이티브 Rust 엔진만 렌더합니다. 이전 C++ 랙(`native/src/dsp.cpp`)은 0.3.3에서 삭제했고, 그 출력은 `native/tests/golden/rust-kernels.golden`의 골든 레퍼런스로 남아 Rust 랙을 검사합니다. 랙 확인은 `native-rust-parity`(프리셋, 마이크 변경)와 `native-rust-engine-parity`가 합니다.
 
 엔진이 표시하는 드라이버의 지연 보고값과 기타 입력부터 헤드폰까지의 실측 왕복 지연은 다릅니다. 실제 연주감은 인터페이스·드라이버·버퍼·플러그인에 영향을 받으므로 장비를 연결한 루프백 측정과 청취 검증이 필요합니다. [네이티브 오디오 구조와 현재 검증 범위](NATIVE_AUDIO.md)
 
@@ -82,9 +82,8 @@ pnpm test
 pnpm build
 pnpm mcp:build
 pnpm desktop:compile
-node scripts/guitar-rig-smoke.mjs
 ```
 
-브라우저 검증 스크립트에는 Playwright Chromium이 필요합니다. `GARAK_CHROMIUM_EXECUTABLE`로 설치된 Chromium을 지정할 수 있습니다. 이 스크립트는 별도의 브라우저 컨텍스트와 가상 입력을 사용해 새 기타 트랙, 노브·프리셋 실행 취소, 모니터링, 저장 후 복원, 48/96kHz 처리, 마이크 설정에 따른 실제 출력 변화, WAV 생성을 확인합니다. UI와 DSP에 새 런타임 패키지를 추가하지 않았습니다.
+기타 랙 DSP(프리셋, 마이크 변경, 파라미터 스윕, 자동화, 인계)는 네이티브 골든 테스트 `native-rust-parity`가 검사합니다. 엔진 안 랙 렌더는 `native-rust-engine-parity`와 `native-engine`이 검사합니다. 브라우저 Playwright 스모크(`guitar-rig-smoke.mjs`)는 WASM 오디오 엔진과 함께 제거했습니다.
 
 자동 테스트는 실제 기타·오디오 인터페이스로 측정한 왕복 지연이나 청취 평가를 대신하지 않습니다.

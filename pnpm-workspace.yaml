@@ -1,7 +1,6 @@
-# Explicit install-script policy for the desktop and web build tools.
+# Explicit install-script policy for the desktop build tools.
 allowBuilds:
   electron: true
   # Squirrel is a transitive dependency; this app builds full NSIS installers instead.
   electron-winstaller: false
   esbuild: true
-  workerd: true

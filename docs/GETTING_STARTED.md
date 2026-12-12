@@ -10,9 +10,8 @@
 
 - **Node.js 24.x 권장**, 또는 Node.js 22.12 이상인 22.x 환경을 준비합니다.
 - 의존성 설치에는 **pnpm 11.25.0**을 사용합니다.
-- AudioWorklet·WebAssembly(Web Audio)와 IndexedDB를 지원하는 데스크톱 브라우저에서 작업합니다.
-- 웹 오디오 엔진(`garak-engine.wasm`)을 만들려면 `rust/rust-toolchain.toml`에 고정된 **Rust 툴체인**이 필요합니다(`scripts/setup-rust.ps1` 또는 `sh scripts/setup-rust.sh`로 한 번 설치, [Rust 오디오 코어](RUST.md#한-번에-설치)).
-- 마이크 녹음과 피치 원본 해시 확인에는 **HTTPS 또는 localhost** 환경이 필요합니다.
+- 앱은 **Electron 데스크톱**입니다. Windows는 Visual Studio C++ 도구, macOS는 Apple Silicon과 Xcode Command Line Tools가 필요합니다.
+- 네이티브 오디오 엔진을 빌드하려면 `rust/rust-toolchain.toml`에 고정된 **Rust 툴체인**이 필요합니다(`scripts/setup-rust.ps1` 또는 `sh scripts/setup-rust.sh`로 한 번 설치, [Rust 오디오 코어](RUST.md#한-번에-설치)).
 
 저장소를 처음 받으신다면 다음 명령으로 작업 폴더를 만듭니다.
 
@@ -25,13 +24,13 @@ cd garak-ieum
 
 ```bash
 pnpm install --frozen-lockfile
-pnpm rust:wasm
-pnpm dev
+sh scripts/setup-rust.sh
+pnpm desktop:dev
 ```
 
-`pnpm rust:wasm`은 웹 오디오 엔진(`public/wasm/garak-engine.wasm`)을 한 번 만듭니다. 웹 앱은 이 엔진으로만 소리를 내므로, 만들지 않으면 소리 대신 엔진 로드 오류가 보입니다. `pnpm dev`는 라이선스 고지를 매번 다시 만들지 않습니다. 앱을 켜고 편집하는 데는 그 파일이 필요 없고, 정보 창의 GPL·제3자·소스 안내 링크는 `pnpm licenses:prepare` 또는 `pnpm build` 이후에 열립니다.
+`pnpm desktop:dev`가 네이티브 오디오 호스트와 Electron 창을 띄웁니다. Windows에서는 `powershell -ExecutionPolicy Bypass -File scripts/setup-rust.ps1`로 Rust를 설치한 뒤 `pnpm desktop:dev`를 실행하세요. 정보 창의 GPL·제3자·소스 안내 링크는 `pnpm licenses:prepare` 또는 `pnpm build` 이후에 열립니다.
 
-설치가 성공하면 터미널에 표시된 **Local 주소**를 브라우저에서 엽니다. 기본 포트가 사용 중이면 Vite가 다른 포트를 사용할 수 있으므로 실제 출력 주소를 확인하세요. 새 포트는 별도의 브라우저 저장 공간을 사용합니다.
+창이 뜨면 프로젝트 목록에서 작업을 엽니다. 소리는 데스크톱 오디오 장치로만 납니다.
 
 ### Windows PowerShell에서 pnpm을 찾지 못할 때
 
@@ -39,7 +38,7 @@ pnpm dev
 
 ```powershell
 npx.cmd --yes pnpm@11.25.0 install --frozen-lockfile
-npx.cmd --yes pnpm@11.25.0 dev
+npx.cmd --yes pnpm@11.25.0 desktop:dev
 ```
 
 `npm i`에서 `Unsupported URL Type "workspace:"`가 발생하거나, 설치 중단 뒤 `lucide-react`를 찾지 못하면 실행 중인 서버를 **Ctrl+C로 멈추고 위 설치를 완료한 뒤** 다시 시작하세요. 의존성과 잠금 파일은 pnpm으로 관리합니다. 설치 후에는 `npm run dev`처럼 스크립트를 실행할 수도 있지만, 의존성 설치에는 저장소의 pnpm 설정을 사용하세요.
@@ -173,7 +172,7 @@ node dist-mcp/mcp/token.js
 
 생성한 연결 키로 MCP 호스트에 `dist-mcp/mcp/server.js`를 등록하고, 앱의 **로고 → AI 연결**에서 같은 키를 입력합니다. 키는 공개 이슈나 소스에 올리지 마세요. **AI 편집 허용**을 끄면 조회와 미리 보기만 가능합니다. 적용한 변경 묶음은 프로젝트 Undo 한 번으로 되돌릴 수 있습니다.
 
-현재 연결은 `localhost` 또는 `127.0.0.1`의 **5173 / 4173 포트**에서만 허용합니다. 배포 사이트의 공개 HTTP MCP, 재생·녹음·피치 분석 명령, 작곡 코드 실행은 후속 범위입니다. Windows 실행 예시, 호스트 등록, 포트 설정, 연결 문제 해결은 [MCP 연결 안내](MCP.md)를 따라 주세요.
+데스크톱 앱의 연결 origin은 `garak://app`입니다. 배포 사이트의 공개 HTTP MCP, 재생·녹음·피치 분석 명령, 작곡 코드 실행은 후속 범위입니다. Windows 실행 예시, 호스트 등록, 포트 설정, 연결 문제 해결은 [MCP 연결 안내](MCP.md)를 따라 주세요.
 
 ## 8. 문제가 생겼을 때
 
@@ -197,10 +196,11 @@ node dist-mcp/mcp/token.js
 ```bash
 pnpm test
 pnpm build
-pnpm preview
+pnpm mcp:build
+pnpm desktop:compile
 ```
 
-`test`는 Vitest를, `build`는 TypeScript 검사와 Vite 빌드를 실행합니다. 배포 파일은 `dist/`에 만들어지며 `preview`로 확인할 수 있습니다. MCP 소스를 바꾼 뒤에는 `pnpm mcp:build`를 다시 실행하고 MCP 호스트의 서버를 재시작하세요.
+`test`는 Vitest를, `build`는 TypeScript 검사와 Electron 렌더러 Vite 빌드를 실행합니다. 설치 파일은 `pnpm desktop:build`(Windows)와 `pnpm desktop:build:mac`(Apple Silicon)이 만듭니다. MCP 소스를 바꾼 뒤에는 `pnpm mcp:build`를 다시 실행하고 MCP 호스트의 서버를 재시작하세요.
 
 자동 테스트는 편집 계산, 프로젝트·오디오 보관, 변환·출력, 키보드 처리, 명령 보호 등을 검증합니다. `fake-indexeddb`는 저장소 테스트에서 사용하는 개발 의존성입니다. 실제 브라우저 렌더링·조작, 오디오 출력·마이크 지연·청음은 별도의 확인 대상입니다. 수행한 검증과 남은 확인은 [구현 상태](IMPLEMENTATION_STATUS.md), 배포 설정은 [배포 안내](DEPLOYMENT.md)를 확인하세요.
 

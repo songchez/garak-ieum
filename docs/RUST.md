@@ -1,5 +1,7 @@
 # Rust 오디오 코어
 
+> **현재:** 브라우저용 WASM 오디오 엔진(`garak-engine-wasm`, `garak-engine.wasm`, AudioWorklet)은 제거했습니다. 렌더는 데스크톱 네이티브 호스트(`garak-audio-host` + `garak-ffi`)뿐입니다. `pnpm rust:test`는 `cargo test --workspace`, `pnpm rust:check`는 fmt와 호스트 clippy, `pnpm rust:build`는 `garak-ffi` 정적 라이브러리입니다. 엔진 회귀는 그 단위 테스트와 네이티브 골든 테스트(`native-rust-parity`, `native-rust-engine-parity`, `native-rust-engine-host`, `native-rust-engine-instruments`, `native-rust-instruments`, `native-wavetable-host`, `native-engine`)가 담당합니다. 아래 본문 중 WASM·웹 워크릿을 현재 빌드 방법으로 적는 부분은 그 이전 기록입니다.
+
 > **상태:** 0.3.2부터 **데스크톱과 웹 모두 트랙·악기·시김새·기타 랙·믹스를 통합 Rust 엔진(`rust/garak-engine`) 하나로 렌더링합니다**([RUST_ENGINE.md](RUST_ENGINE.md)). 0.3.3에서 데스크톱의 C++ 트랙 경로와 C++ 이펙트 DSP(`dsp.cpp`, `sigimsae_effects.inc`, `eq_effects.inc`, C++ 기타 랙, `rust_effects.inc`)를 지웠습니다: 모든 네이티브 빌드가 `garak-ffi`를 필수로 링크하고, 스위치(`GARAK_RUST`, `GARAK_RUST_EFFECTS`, `GARAK_RUST_ENGINE`)는 없습니다. C++ 커널과의 패리티는 지운 코드의 출력을 한 번 기록한 골든 레퍼런스로 검사합니다([테스트·패리티 전략](#테스트패리티-전략)). 웹은 0.3.3부터 이 엔진이 유일한 렌더러입니다: Web Audio 그래프·TS 커널·웹용 `garak-dsp.wasm`(`rust/garak-wasm`)과 `garak.rustEngine`/`garak.rustDsp` 스위치는 삭제됐고, `garak-engine.wasm`을 불러오지 못하면 대체 없이 오류를 보여 줍니다. 아래는 단계별 기록이며, C++ 커널·웹 TS 커널·Web Audio 노드·`garak-dsp.wasm`을 말하는 부분은 0.3.3 이전 상태입니다. 0.3.0부터 **데스크톱 앱은 모든 내장 이펙트를 Rust로 처리합니다**(기타 랙은 [2단계](#2단계-기타-랙)부터). Windows·macOS 배포 워크플로가 고정 툴체인을 설치합니다. **3단계(웹)부터 웹도 같은 Rust 커널이 기본입니다**: 시김새 10종에 더해 EQ·필터·컴프레서·드라이브·리버브와 기타 랙도 Web Audio 내장 노드 대신 Rust 워크릿으로 돌아 웹과 데스크톱 소리가 같습니다([3단계(웹)](#3단계웹-rust-wasm이-웹-기본-경로)). (당시에는 모듈이 없거나 실패하면 TS 커널·내장 노드로 조용히 돌아갔고 `garak.rustDsp`/`VITE_GARAK_RUST_DSP`로 끌 수 있었지만, 0.3.3에서 둘 다 삭제됐습니다.) 패리티 하네스가 C++·TS 커널과의 차이를 -90 dBFS 이하로 묶습니다([1단계 결과](#1단계-결과-패리티벤치마크크기)).
 >
 > **4단계(렌더 엔진):** 타임라인부터 마스터까지를 Rust로 옮기는 작업은 [RUST_ENGINE.md](RUST_ENGINE.md)에 있습니다(`rust/garak-engine`, 0.3.2부터 두 호스트의 기본 렌더러, 0.3.3부터 유일한 렌더러).
@@ -90,15 +92,12 @@ sh scripts/setup-rust.sh
 | 명령 | 하는 일 |
 |---|---|
 | `pnpm rust:test` | `cargo test --workspace` (커널 단위 테스트, FFI 헤더 누락 검사) |
-| `pnpm rust:check` | `cargo fmt --check` + clippy(호스트, wasm32) `-D warnings` |
-| `pnpm rust:wasm` | `garak-engine-wasm`을 빌드해 `public/wasm/garak-engine.wasm`에 복사, 크기 예산(584 KiB, gzip 229 KB) 확인. `pnpm build`도 먼저 실행 |
+| `pnpm rust:check` | `cargo fmt --check` + clippy(호스트) `-D warnings` |
 | `pnpm rust:build` | 네이티브 `garak-ffi` 정적 라이브러리(release) |
-| `pnpm exec vitest run src/audio/rust` | 엔진 WASM 테스트(WASM ↔ 네이티브 Rust, 웹 경로 A/B, 내장 이펙트·카탈로그 전부 `effects.test.ts`) |
 | CMake 후 `ctest -R native-rust-parity` | Rust 커널 ↔ 골든 레퍼런스(표 출력). 인자로 이펙트 하나만: `garak-rust-parity-test delay` |
+| `ctest -R 'native-rust-engine-parity\|native-rust-engine-host\|native-engine'` | 렌더 엔진·셸·전체 엔진 회귀. 예전 WASM A/B·웹 호스트 스모크가 검사하던 경로 |
 | `garak-rust-engine-host-test --bench` | 셸 CPU(1스레드 ↔ N워커) |
-| `pnpm rust:engine-smoke` | 브라우저(Playwright)에서 웹 엔진 확인: A/B 고정 프로젝트·내장 이펙트 전부 내보내기, 실시간 재생·탐색, 샘플 킷, CPU, 웹 호스트 경로([RUST_ENGINE 5장](RUST_ENGINE.md#5-wasm-호스트-audioworklet--5단계-웹-호스트)) |
-| `pnpm vintage:smoke` | 브라우저(Playwright)에서 옥구슬 EP·한밤 106 확인: `garak-engine.wasm`을 불러오면 쓸 수 있는지(회색 아님), 엔진으로 내보내기·실시간 재생이 들리는지. `GARAK_CHROMIUM_EXECUTABLE` 선택 |
-| `node scripts/rust.mjs web-build` | `pnpm build`가 부르는 단계(아래 [빌드](#빌드와-rust-없는-개발)) |
+| `ctest -R 'native-rust-instruments\|native-rust-wave-golden\|native-wavetable-host'` | 옥구슬 EP·한밤 106·IEUM WAVE. 예전 `vintage:smoke`·`wavetable:smoke` |
 
 `cargo`를 직접 쓰려면 `rust/`에서 실행하세요. 추가 인자는 그대로 넘어갑니다: `pnpm rust:test -- biquad`.
 
@@ -112,14 +111,11 @@ ctest --test-dir build/native-rust -C Release -R native-rust-parity --output-on-
 
 로컬 MinGW 빌드는 MinGW `bin`을 PATH에 두고 `-G Ninja`로 구성하면 됩니다(기존 `build/native-mingw`와 같은 방식). 이미 받은 의존성 원본이 있으면 `-DGARAK_DEPENDENCY_CACHE=<...>/build/native-deps/archives`로 다시 받지 않습니다.
 
-## 빌드와 Rust 없는 개발
+## 빌드
 
-- WASM 결과물은 **커밋하지 않습니다**(`/public/wasm/`는 gitignore). 대신 **`pnpm build`가 Vite 전에 `node scripts/rust.mjs web-build`로 `public/wasm/garak-engine.wasm` 하나를 만듭니다**(웹 배포·데스크톱 번들 모두 `pnpm build`를 거치므로 항상 포함). 웹 앱은 이 모듈로만 소리를 내므로 끄는 옵션은 없습니다(0.3.3에서 `GARAK_RUST_DSP=0`·`VITE_GARAK_RUST_DSP` 삭제). 규칙:
-  - Rust가 있으면 빌드하고, 실패하거나 크기 예산(584 KiB raw / 229 KB gzip)을 넘으면 빌드가 실패합니다.
-  - CI(`CI` 환경 변수)인데 Rust가 없으면(macOS·Linux) `scripts/setup-rust.sh --skip-verify`로 고정 툴체인을 설치한 뒤 빌드합니다. GitHub 워크플로(`checks.yml`, `desktop.yml`, `macos.yml`, `rust.yml`)는 먼저 설치하므로 이 경로는 툴체인을 직접 깔지 않는 Cloudflare Workers Builds([DEPLOYMENT](DEPLOYMENT.md))를 위한 것입니다. 설치도 실패하거나 그래도 Rust가 없으면 빌드 실패입니다(모듈 없는 배포는 소리를 낼 수 없음).
-  - 기여자 컴퓨터에 Rust가 없으면 경고를 출력하고 모듈 없이 계속합니다. 그 빌드는 엔진 로드 오류를 보여 주며 배포하면 안 됩니다.
-- **웹 작업에도 Rust가 필요합니다.** `pnpm rust:wasm`으로 한 번 만든 뒤 `pnpm dev`를 씁니다. 모듈이 없거나 깨졌으면 콘솔에 안내(`garak-engine.wasm이 없거나 불러오지 못했습니다. 개발 중이면 pnpm rust:wasm으로 만드세요`)를 남기고, 오디오 설정이 "가락이음 오디오 엔진(garak-engine.wasm)을 불러오지 못해 소리를 낼 수 없습니다. …" 오류로 실패합니다. 만든 뒤 새로고침하면 됩니다.
-- `pnpm test`의 엔진 WASM 묶음(`engine.test.ts`, `engineAB.test.ts`, `effects.test.ts` 등)은 결과물이 없으면 건너뜁니다. `checks.yml`은 `pnpm rust:wasm` 후 `pnpm test`라 CI에서는 항상 돕니다.
+- `pnpm build`는 Electron 렌더러만 만듭니다(라이선스 고지, `tsc`, Vite). WASM 모듈을 만들지 않습니다.
+- 소리를 내는 빌드는 `pnpm desktop:dev` / `pnpm desktop:build` / `pnpm desktop:build:mac`입니다. CMake가 `garak-ffi`를 cargo로 빌드해 `garak-audio-host`에 링크합니다. Rust가 없으면 네이티브 빌드는 실패합니다(`scripts/setup-rust.ps1` / `setup-rust.sh`).
+- `checks.yml`의 `Tests and builds`는 Linux에서 `pnpm test`, `pnpm build`, MCP·데스크톱 TypeScript만 돌립니다. 네이티브 엔진 테스트는 `rust.yml`(Linux x64, Windows MSVC, macOS arm64)과 설치 워크플로의 `pnpm native:test`입니다.
 
 ## 툴체인·타깃 표
 

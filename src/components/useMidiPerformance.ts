@@ -9,7 +9,7 @@ import { SUSTAIN_CONTROLLER, isPedalDown } from '../core/sustain'
 import { recordingStartBeat } from '../core/recording'
 import { getMetronomePrefs } from '../core/metronome'
 import { tempoMapOf } from '../core/tempoMap'
-import { NativeMidiInputService, WebMidiInputService, midiDeviceDirectory, type MidiInputService, type MidiInputState } from '../audio/MidiInput'
+import { NativeMidiInputService, midiDeviceDirectory, type MidiInputService, type MidiInputState } from '../audio/MidiInput'
 import type { NativeLiveMidi } from '../audio/native/nativeLiveMidi'
 
 /** A growing region drawn while recording. */
@@ -45,8 +45,7 @@ export function useMidiPerformance(options: MidiPerformanceOptions) {
   // ---- Devices ------------------------------------------------------------
   const service = useMemo<MidiInputService | null>(() => {
     if (!port) return null
-    if (engine.kind === 'native') return new NativeMidiInputService(port as NativeLiveMidi)
-    return new WebMidiInputService((source, data, time) => port.send(source, data, time))
+    return new NativeMidiInputService(port as NativeLiveMidi)
   }, [engine, port])
   useEffect(() => () => service?.dispose(), [service])
   const subscribeService = useCallback((listener: () => void) => service?.subscribe(listener) ?? (() => undefined), [service])
