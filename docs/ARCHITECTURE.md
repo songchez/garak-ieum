@@ -1,10 +1,10 @@
 # 가락이음 아키텍처
 
-0.3.2(2026-11-17) 기준 소스 구조입니다. 오디오는 데스크톱과 브라우저가 함께 쓰는 **하나의 Rust 엔진**(`rust/garak-engine`)이 렌더하고, 데스크톱의 C++ `garak-audio-host`는 장치·플러그인·녹음을 맡는 셸입니다. 브라우저에는 0.3.3부터 다른 렌더러가 없습니다(Web Audio 그래프 대체 경로 삭제). Rust 엔진의 내부는 [RUST_ENGINE](RUST_ENGINE.md), DSP 커널과 툴체인은 [RUST](RUST.md)에 있습니다. 실제 장치/청감 검증 상태는 [네이티브 오디오](NATIVE_AUDIO.md)와 [구현 상태](IMPLEMENTATION_STATUS.md)에 따로 기록합니다.
+오디오는 **하나의 Rust 엔진**(`rust/garak-engine`)이 렌더하고, C++ `garak-audio-host`가 장치·플러그인·녹음을 맡는 셸입니다. 브라우저 WASM 호스트는 제거했습니다. Rust 엔진의 내부는 [RUST_ENGINE](RUST_ENGINE.md), DSP 커널과 툴체인은 [RUST](RUST.md)에 있습니다. 실제 장치/청감 검증 상태는 [네이티브 오디오](NATIVE_AUDIO.md)와 [구현 상태](IMPLEMENTATION_STATUS.md)에 따로 기록합니다.
 
 ## 1. 현재 실행 구조
 
-`ProjectShell`은 프로젝트 목록과 편집기를 나눕니다. React 화면과 MCP 편집은 같은 `ProjectSession`의 프로젝트·이력을 사용합니다. [engineFactory](../src/audio/engineFactory.ts)는 데스크톱에서 `NativeAudioEngine`, 브라우저에서 `WebAudioEngine`(AudioWorklet의 Rust 엔진 호스트)을 선택합니다. 두 경로 모두 렌더러의 `NativeTimelineCompiler`가 만든 같은 계획을 [렌더-diff 프로토콜](RENDER_DIFF_PROTOCOL.md)(`project.set`/`project.patch`)로 같은 Rust 엔진에 보냅니다. 데스크톱에서 native bridge/helper가 없으면 오류를 표시하며 Web Audio로 자동 대체하지 않습니다. 브라우저도 대체 경로가 없습니다: AudioWorklet·WebAssembly가 없거나 `garak-engine.wasm`을 불러오지 못하면 오디오 설정이 분명한 오류로 실패하고, 엔진이 거부하는 프로젝트는 재생·내보내기가 이유와 함께 실패합니다(재생 중 거부되는 편집은 전송을 멈춤).
+`ProjectShell`은 프로젝트 목록과 편집기를 나눕니다. React 화면과 MCP 편집은 같은 `ProjectSession`의 프로젝트·이력을 사용합니다. [engineFactory](../src/audio/engineFactory.ts)는 항상 `NativeAudioEngine`을 만듭니다. 렌더러의 `NativeTimelineCompiler`가 만든 계획을 [렌더-diff 프로토콜](RENDER_DIFF_PROTOCOL.md)(`project.set`/`project.patch`)로 Rust 엔진에 보냅니다. native bridge/helper가 없으면 오류를 표시하며 다른 오디오 경로로 대체하지 않습니다. 엔진이 거부하는 프로젝트는 재생·내보내기가 이유와 함께 실패합니다.
 
 ```mermaid
 flowchart TD

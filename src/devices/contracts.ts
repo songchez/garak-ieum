@@ -25,7 +25,7 @@ export interface EffectDef {
 
 /**
  * A built-in effect: its catalog entry and the export tail estimate. The DSP itself is the Rust render engine's
- * (rust/garak-engine, on the web in garak-engine.wasm); numeric state stays compatible with existing Device.params files.
+ * (rust/garak-engine, linked by the native host); numeric state stays compatible with existing Device.params files.
  */
 export interface EffectModule {
   readonly id: EffectType

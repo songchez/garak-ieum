@@ -201,17 +201,6 @@ export function saveAudioSettings(settings: AudioSettings): boolean {
   catch { return false }
 }
 
-/** Constraints are requests. Always read MediaStreamTrack.getSettings() to display actual capture values. */
-export function inputConstraints(settings: AudioSettings, sampleRate?: SampleRate): MediaStreamConstraints {
-  const requested = normalizeAudioSettings(settings)
-  return { audio: {
-    ...(requested.inputDeviceId ? { deviceId: { exact: requested.inputDeviceId } } : {}),
-    ...(requested.inputChannels === 'default' ? {} : { channelCount: { ideal: requested.inputChannels } }),
-    ...(sampleRate === undefined ? {} : { sampleRate: { ideal: projectSampleRate(sampleRate) } }),
-    echoCancellation: requested.echoCancellation, noiseSuppression: requested.noiseSuppression, autoGainControl: requested.autoGainControl,
-  } }
-}
-
 export interface AudioState {
   status: 'idle' | 'configuring' | 'ready' | 'error'
   contextState: AudioContextState | 'uninitialized'

@@ -9,7 +9,7 @@ const FRAME_SECONDS = 1 / 60
 
 /** The live reading for a device on whichever engine is running. */
 export function readDeviceMeter(engine: AudioEngine, deviceId: string): DynamicsReading | null {
-  // The desktop host and the web engine worklet both meter their own inserts.
+  // The desktop host meters its own inserts.
   return engine.getDeviceMeter?.(deviceId) ?? null
 }
 

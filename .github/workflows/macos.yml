@@ -58,6 +58,14 @@ jobs:
         with:
           persist-credentials: false
 
+      # Outside the repo: icon-tool.js is CommonJS, and a cache inside this package
+      # ("type": "module") makes Node load it as an ES module. runner.temp is not
+      # available in a job env block, so the shell variable is exported for later steps.
+      - name: Point Electron caches outside the repository
+        run: |
+          echo "ELECTRON_CACHE=${RUNNER_TEMP}/garak-electron" >> "$GITHUB_ENV"
+          echo "ELECTRON_BUILDER_CACHE=${RUNNER_TEMP}/garak-electron-builder" >> "$GITHUB_ENV"
+
       - name: Set up native Node.js
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
@@ -71,6 +79,14 @@ jobs:
           version: '11.25.0'
           run_install: false
 
+      - name: Cache Electron downloads
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ${{ runner.temp }}/garak-electron
+            ${{ runner.temp }}/garak-electron-builder
+          key: electron-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('pnpm-lock.yaml') }}
+
       - name: Install locked dependencies
         run: pnpm install --frozen-lockfile
 
@@ -80,6 +96,14 @@ jobs:
       # The desktop host links the Rust DSP core (docs/RUST.md); install the pinned toolchain.
       - name: Install the pinned Rust toolchain
         run: sh scripts/setup-rust.sh --skip-verify
+
+      # Cargo artifacts for garak-ffi. Release builds still run cmake, ctest and packaging
+      # (GARAK_NATIVE_REUSE=0); unchanged crates are not recompiled.
+      - name: Cache Cargo registry and garak-ffi build
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: rust -> ../build/native-work/rust-target
+          cache-on-failure: true
 
       # Validation builds reuse the native host when native sources, its build scripts and CMake
       # are unchanged (most pushes only touch src/). Release builds always compile from scratch.

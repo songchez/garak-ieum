@@ -1,12 +1,10 @@
 //! Deterministic scalar math for the built-in instruments.
 //!
-//! The effect kernels take their transcendentals from the platform C library natively and from the
-//! `libm` crate on wasm32 (see [`crate::math`]), so the native and web builds may differ in the
-//! last bits. The instruments are new code with no C++ / TS twin to match, so they use only the
-//! functions below: polynomials over `+ - * /` and exact bit tricks. IEEE-754 makes those
-//! identical on every target Rust supports here (x86-64 SSE2, aarch64, wasm32; Rust never fuses or
-//! reassociates floating-point operations on its own), so the C++ host (garak-ffi) and the browser
-//! engine worklet (garak-engine-wasm) render the very same samples.
+//! The effect kernels take their transcendentals from the platform C library (see [`crate::math`]).
+//! The instruments are new code with no C++ / TS twin to match, so they use only the functions
+//! below: polynomials over `+ - * /` and exact bit tricks. IEEE-754 makes those identical on the
+//! desktop targets (x86-64 SSE2, aarch64; Rust never fuses or reassociates floating-point
+//! operations on its own), so every garak-ffi host renders the same samples.
 
 /// `floor` for |x| < 2^62 (larger values are integral already and pass through).
 #[inline(always)]

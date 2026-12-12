@@ -3,8 +3,8 @@
  *
  * `input` is the loudest detector level (linear peak) and `gain` the lowest gain the processor applied
  * (linear, 1 = no reduction) over the last ~30-50 ms. Makeup / output gain is not part of `gain`.
- * Both engines meter their own inserts and report them through AudioEngine.getDeviceMeter: the desktop
- * host in its state snapshot (`dynamics`), the web engine worklet in its meter block.
+ * The native host meters its inserts and reports them through AudioEngine.getDeviceMeter
+ * in its state snapshot (`dynamics`).
  */
 export interface DynamicsReading { input: number; gain: number }
 

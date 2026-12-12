@@ -3,7 +3,7 @@ import type { SampleAttribution } from './types'
 import { WAVETABLE_DEFINITION } from '../devices/wavetable-synth/definition'
 import { EMBER_RB706_DEFINITION, HANBAM_106_DEFINITION, OKGU_EP_DEFINITION } from '../devices/vintage/definition'
 
-/** native: IEUM WAVE (native host only); vintage: the Rust instrument core (native engine or garak-engine.wasm). */
+/** native: IEUM WAVE (native host only); vintage: the Rust instrument core in the native engine. */
 export type InstrumentKind = 'synth' | 'sampled' | 'native' | 'vintage'
 export type InstrumentCategory = 'synth' | 'vintage' | 'piano' | 'keys' | 'drums' | 'gugak'
 

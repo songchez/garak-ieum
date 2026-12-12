@@ -9,11 +9,9 @@
   "license": "GPL-3.0-only",
   "packageManager": "pnpm@11.25.0",
   "scripts": {
-    "dev": "vite --host 0.0.0.0",
-    "build": "pnpm licenses:prepare && node scripts/rust.mjs web-build && tsc -b && vite build",
+    "build": "pnpm licenses:prepare && tsc -b && vite build",
     "build:desktop-dev": "tsc -b && vite build",
     "licenses:prepare": "node scripts/prepare-licenses.mjs",
-    "preview": "vite preview --host 0.0.0.0",
     "mcp:build": "tsc -p tsconfig.mcp.json",
     "mcp:start": "node dist-mcp/mcp/server.js",
     "mcp:token": "node dist-mcp/mcp/token.js",
@@ -35,14 +33,10 @@
     "release:test": "node --test scripts/release-tests.mjs",
     "test": "vitest run",
     "wavetable:schema": "node src/devices/wavetable-synth/generate-schema.mjs --check",
-    "wavetable:smoke": "node scripts/wavetable-smoke.mjs",
     "meter:smoke": "node scripts/meter-smoke.mjs",
-    "vintage:smoke": "node scripts/vintage-web-smoke.mjs",
     "rust:test": "node scripts/rust.mjs test",
     "rust:build": "node scripts/rust.mjs build",
-    "rust:wasm": "node scripts/rust.mjs wasm",
     "rust:check": "node scripts/rust.mjs check",
-    "rust:engine-smoke": "node scripts/rust-engine-smoke.mjs",
     "autosave:smoke": "node scripts/autosave-reload-smoke.mjs"
   },
   "dependencies": {

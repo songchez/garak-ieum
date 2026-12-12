@@ -19,7 +19,7 @@ function reader(params: Record<string, number>): (id: string) => number {
   }
 }
 
-/** The guitar rig insert. Its DSP is the engine's (rust/garak-dsp `GuitarRig`), on the web in garak-engine.wasm. */
+/** The guitar rig insert. Its DSP is the engine's (rust/garak-dsp `GuitarRig`), linked by the native host. */
 export const guitarRigEffect: EffectModule = {
   id: 'guitar-rig', stateVersion: 1, definition: guitarRigDefinition,
   tailSeconds(params) {

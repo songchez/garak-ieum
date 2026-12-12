@@ -1,8 +1,6 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import type { ComponentProps, InputHTMLAttributes, SetStateAction } from 'react'
 import { createAudioEngine } from './audio/engineFactory'
-import { InputCapture } from './audio/InputCapture'
-import { AudioRecording } from './audio/AudioRecording'
 import { quarterNotesPerBeat, setProjectTimeSignature } from './core/meter'
 import { MeterMap, meterMapOf } from './core/meterMap'
 import { TempoInput } from './components/TempoInput'
@@ -10,12 +8,11 @@ import { TimeSignatureControl } from './components/TimeSignatureControl'
 import { MetronomeControl } from './components/MetronomeControl'
 import { getMetronomePrefs, metronomeEngineState, subscribeMetronomePrefs, toggleCountIn, updateMetronomePrefs } from './core/metronome'
 import { bindRecordingToTransport, pausePlaybackWithRecording, stopPlaybackWithRecording, togglePlaybackWithRecording } from './audio/recordingTransport'
-import { inputConstraints, loadAudioSettings, normalizeAudioSettings, recordingOffsetMs, saveAudioSettings, type AudioSettings, type SampleRate } from './core/audioSettings'
-import { appendAudioRecordings, combineTakeCaptures, createTakeCapture, sessionCapture, recordingStartBeat, selectInputChannels, simultaneousTakeLimit, type MultiTakeEngine, type RecordingDraft, type TakeCallbacks, type TakeCapture, type TakeResult } from './core/recording'
+import { loadAudioSettings, normalizeAudioSettings, recordingOffsetMs, saveAudioSettings, type AudioSettings, type SampleRate } from './core/audioSettings'
+import { appendAudioRecordings, createTakeCapture, recordingStartBeat, simultaneousTakeLimit, type MultiTakeEngine, type RecordingDraft, type TakeCallbacks, type TakeCapture, type TakeResult } from './core/recording'
 import { applyTrackInputs, planInputRemap } from './core/trackInputs'
 import { applyTrackSource, detachDeletedRoutes, isRouted, remapCopiedRoutes, routeProblem } from './core/trackRouting'
 import { applySend, createEffectReturns, createReturnTrack, detachDeletedSends, nextReturnName, remapCopiedSends, type SendPatch } from './core/sends'
-import { encodePcm16Wav } from './audio/math'
 import { nativeErrorCode, supportedRatesOf } from './audio/native/deviceErrors'
 import { backendLabel, startupBackend, type NativeStartupReport } from './audio/native/deviceStartup'
 import { backgroundAction, nearestSampleRate, shouldAlertOverload } from './audio/native/deviceProfile'
@@ -276,10 +273,8 @@ export default function App({projectId,navigating,navigationError,onHome,onNew,o
   const recordPreparingRef=useRef(false)
   const recordAttempt=useRef(0)
   const mediaInput=useRef<HTMLInputElement>(null)
-  const recordRef=useRef<{capture:TakeCapture;stream:MediaStream|null;drafts:RecordingDraft[]}|null>(null)
+  const recordRef=useRef<{capture:TakeCapture;drafts:RecordingDraft[]}|null>(null)
   const importTarget=useRef<{trackId?:string;beat?:number;sustainToLength?:boolean}>({})
-  const [inputCapture]=useState(()=>new InputCapture(()=>navigator.mediaDevices.getUserMedia(inputConstraints(audioSettingsRef.current,projectRef.current.sampleRate))))
-  const monitorWarned=useRef(false)
   const saveQueue=useRef(Promise.resolve())
   /** Debounced autosave with a pending ceiling; flushed when the page is hidden or unloaded (core/autosave.ts). */
   const [autosave]=useState(()=>new AutosaveScheduler())
@@ -307,8 +302,6 @@ export default function App({projectId,navigating,navigationError,onHome,onNew,o
   // Preparation counts as recording so Auto tracks do not drop their input while the transport starts.
   // Internal (track/master) inputs are heard regardless of the software-monitoring switch, which is about converter latency.
   const monitorIds=useMemo(()=>{const targets=monitorTargets(project,recording||recordPreparing,transportPlaying);return audioSettings.softwareMonitoring?targets:targets.filter(id=>project.tracks.some(t=>t.id===id&&isRouted(t)))},[project,recording,recordPreparing,transportPlaying,audioSettings.softwareMonitoring])
-  const routedMonitorIds=useMemo(()=>monitorIds.filter(id=>project.tracks.some(t=>t.id===id&&isRouted(t))),[monitorIds,project.tracks])
-  const hardwareMonitorIds=useMemo(()=>monitorIds.filter(id=>!routedMonitorIds.includes(id)),[monitorIds,routedMonitorIds])
   const inputChoicesKey=useSyncExternalStore(subscribeAudioState,readInputChoices,readInputChoices)
   const inputChoices=useMemo(()=>JSON.parse(inputChoicesKey) as InputChoice[],[inputChoicesKey])
   const [inputRemap,setInputRemap]=useState<ReturnType<typeof planInputRemap>|null>(null)
@@ -796,17 +789,8 @@ export default function App({projectId,navigating,navigationError,onHome,onNew,o
     recordRef.current=null
     active?.capture.dispose()
     engine.setInputMonitor(null,[])
-    inputCapture.dispose()
-  },[inputCapture])
+  },[])
   const clearMonitorFlags=useCallback(()=>dispatch({type:'live',edit:p=>p.tracks.some(t=>t.monitor)?{...p,tracks:p.tracks.map(t=>t.monitor?{...t,...monitorModePatch('off')}:t)}:p}),[])
-  useEffect(()=>inputCapture.subscribeInputState(()=>{
-    const state=inputCapture.getInputState()
-    if(state.status!=='error')return
-    engine.setInputMonitor(null,[])
-    inputCapture.setNeeded('monitor',false)
-    clearMonitorFlags()
-    notify(`오디오 입력을 확인해주세요: ${state.error??'입력 장치에 연결하지 못했습니다.'}`)
-  }),[inputCapture,clearMonitorFlags,notify])
   useEffect(()=>{
     let previous:string|null=null
     return engine.subscribeAudioState(()=>{const state=engine.getAudioState();if(state.error&&state.error!==previous)notify(`오디오 장치를 확인해주세요: ${state.error}`);previous=state.error})
@@ -823,7 +807,7 @@ export default function App({projectId,navigating,navigationError,onHome,onNew,o
   // Release the driver for other apps while in the background. Blur waits briefly so a driver
   // control panel or a quick Alt+Tab does not reopen the device; never while recording or applying.
   useEffect(()=>{
-    if(engine.kind!=='native'||!audioSettings.releaseInBackground)return
+    if(!audioSettings.releaseInBackground)return
     const native=engine
     let timer:number|null=null
     const update=()=>{
@@ -838,24 +822,13 @@ export default function App({projectId,navigating,navigationError,onHome,onNew,o
     window.addEventListener('blur',later);window.addEventListener('focus',now);document.addEventListener('visibilitychange',now)
     return()=>{window.removeEventListener('blur',later);window.removeEventListener('focus',now);document.removeEventListener('visibilitychange',now);clear();if(native.suspended)void native.resumeDevice().catch(()=>undefined)}
   },[audioSettings.releaseInBackground,notify])
-  const monitorKey=`${hardwareMonitorIds.join('\n')}|${routedMonitorIds.join('\n')}`
-  const routedMonitorKey=routedMonitorIds.join('\n')
-  useEffect(()=>{if(engine.kind!=='native')engine.setRouteMonitor?.(routedMonitorIds)},[routedMonitorKey])
+  const monitorKey=monitorIds.join('\n')
   useEffect(()=>{
     if(audioApplying)return
-    if(engine.kind==='native'){
-      let canceled=false
-      void engine.setNativeMonitoring(monitorIds).catch(error=>{if(!canceled){notify(`입력 모니터링을 시작하지 못했습니다: ${error instanceof Error?error.message:String(error)}`);clearMonitorFlags()}})
-      return()=>{canceled=true}
-    }
-    engine.setInputMonitor(null,[])
-    inputCapture.setNeeded('monitor',hardwareMonitorIds.length>0)
-    if(!hardwareMonitorIds.length)return
-    if(!navigator.mediaDevices?.getUserMedia){inputCapture.setNeeded('monitor',false);notify(desktop?'이 컴퓨터에서는 입력 모니터링을 사용할 수 없습니다.':'이 브라우저에서는 입력 모니터링을 사용할 수 없습니다.');clearMonitorFlags();return}
-    let cancelled=false
-    void(async()=>{try{await engine.resume();if(cancelled||audioApplyingRef.current)return;const stream=await inputCapture.acquire();if(cancelled||audioApplyingRef.current)return;engine.setInputMonitor(stream,hardwareMonitorIds);if(!monitorWarned.current){monitorWarned.current=true;notify('피드백을 막으려면 헤드폰을 사용하세요')}}catch(e){if(cancelled||audioApplyingRef.current)return;inputCapture.setNeeded('monitor',false);notify(`입력 모니터링을 시작하지 못했습니다: ${e instanceof Error?e.message:'마이크 접근을 확인해주세요'}`);clearMonitorFlags()}})()
-    return()=>{cancelled=true}
-  },[monitorKey,inputCapture,inputRevision,audioApplying])
+    let canceled=false
+    void engine.setNativeMonitoring(monitorIds).catch(error=>{if(!canceled){notify(`입력 모니터링을 시작하지 못했습니다: ${error instanceof Error?error.message:String(error)}`);clearMonitorFlags()}})
+    return()=>{canceled=true}
+  },[monitorKey,inputRevision,audioApplying])
   // A project from other hardware, or a changed device, may name inputs that are not here (missing
   // ports). Checked once per project and input list; never while a take is being captured.
   useEffect(()=>{
@@ -890,35 +863,23 @@ export default function App({projectId,navigating,navigationError,onHome,onNew,o
     if(audioApplyingRef.current||recordRef.current||recordPreparingRef.current||busy||importing.current)throw new Error('녹음이나 파일 처리가 끝난 뒤 오디오 설정을 적용해주세요.')
     const next=normalizeAudioSettings(value),previous=audioSettingsRef.current,previousRate=projectRef.current.sampleRate
     const session=projectSession.current
-    const previousTargets=previous.softwareMonitoring?monitorTargets(projectRef.current,false,false):[]
-    const nextTargets=next.softwareMonitoring?monitorTargets(projectRef.current,false,false):[]
-    let prepared:Awaited<ReturnType<InputCapture['prepare']>>|undefined
     let configured=false
     audioApplyingRef.current=true;setAudioApplying(true);setBusy('오디오 설정을 적용하는 중…');engine.pause()
     try{
-      const inputChanged=JSON.stringify(inputConstraints(next,sampleRate))!==JSON.stringify(inputConstraints(previous,previousRate))
-      if(engine.kind!=='native'&&nextTargets.length&&(inputChanged||inputCapture.getInputState().status!=='active')){
-        inputCapture.setNeeded('monitor',true)
-        prepared=await inputCapture.prepare(()=>navigator.mediaDevices.getUserMedia(inputConstraints(next,sampleRate)))
-      }
       if(session!==projectSession.current)throw new DOMException('오디오 설정 적용이 취소되었습니다.','AbortError')
       await engine.configure(next,sampleRate);configured=true
       if(session!==projectSession.current)throw new DOMException('오디오 설정 적용이 취소되었습니다.','AbortError')
-      prepared?.commit();prepared=undefined
       audioSettingsRef.current=next;setAudioSettings(next);preferredAudioSettings=next;setStartupReport(null)
       engine.setInputMonitor(null,[])
-      if(!nextTargets.length)inputCapture.setNeeded('monitor',false)
       if(sampleRate!==projectRef.current.sampleRate){breakHistoryMerge();commit(p=>({...p,sampleRate}),'project-sample-rate')}
       setInputRevision(revision=>revision+1)
       return{persisted:saveAudioSettings(next)}
     }catch(error){
-      prepared?.rollback()
-      if(!previousTargets.length)inputCapture.setNeeded('monitor',false)
       if(configured&&session===projectSession.current){
         try{await engine.configure(previous,previousRate)}catch(rollbackError){
           const actual=engine.getAudioState().settings
           audioSettingsRef.current=actual;setAudioSettings(actual)
-          engine.setInputMonitor(null,[]);inputCapture.setNeeded('monitor',false);clearMonitorFlags()
+          engine.setInputMonitor(null,[]);clearMonitorFlags()
           throw new Error(`입력 변경 후 이전 출력 설정으로 복구하지 못해 모니터링을 중지했습니다. 장치를 다시 확인해주세요. ${rollbackError instanceof Error?rollbackError.message:''}`)
         }
       }
@@ -937,8 +898,8 @@ export default function App({projectId,navigating,navigationError,onHome,onNew,o
   }
   function cancelRecordPreparation():boolean{
     if(!recordPreparingRef.current||recordRef.current)return false
-    if(engine.kind==='native')engine.cancelRecordingPreparation()
-    recordAttempt.current+=1;recordPreparingRef.current=false;setRecordPreparing(false);inputCapture.setNeeded('record',false)
+    engine.cancelRecordingPreparation()
+    recordAttempt.current+=1;recordPreparingRef.current=false;setRecordPreparing(false)
     return true
   }
   function finishRecording():boolean{
@@ -1501,16 +1462,9 @@ export default function App({projectId,navigating,navigationError,onHome,onNew,o
     else if(action==='unfreeze')unfreezeTracks(trackIds)
     else setRenderDialog({kind:'bounce',trackIds,clipIds:action==='bounceRegions'?clipIds:null})
   }
-  /** Decodes one take; a browser recorded the whole stream, so the track's chosen channel(s) are kept. */
+  /** Decodes one native take. The host already wrote the track's chosen channels. */
   async function decodeTake(blob:Blob,draft:RecordingDraft):Promise<AudioAsset>{
-    const asset=await engine.decodeAsset(blob,draft.name)
-    if(engine.kind==='native'||isRouted(draft.track))return asset
-    const pcm=await assetPcm(asset)
-    const picked=selectInputChannels(pcm,draft.track.input?.channels)
-    if(!picked)return asset
-    // The whole-stream decode is an intermediate: only the picked channels stay.
-    assetPcmCache.release(asset)
-    return engine.decodeAsset(new Blob([encodePcm16Wav(picked,pcm.sampleRate)],{type:'audio/wav'}),draft.name)
+    return engine.decodeAsset(blob,draft.name)
   }
   /** Every take of a pass becomes a region on its own track in one Undo step; failed takes are reported. */
   async function commitTakes(active:{drafts:RecordingDraft[]},results:TakeResult[],compensationKnown:boolean|null,current:()=>boolean){
@@ -1548,26 +1502,22 @@ export default function App({projectId,navigating,navigationError,onHome,onNew,o
     const takeTrackIds=recordTakeTrackIds(target,limit,routedTrack)
     if(target.extraArmed.length&&takeTrackIds.length<=target.extraArmed.length)notify(limit>1?`한 번에 최대 ${limit}개 트랙을 녹음합니다`:'한 번에 한 트랙만 녹음합니다')
     const needsInput=!takeTrackIds.length||takeTrackIds.some(id=>!routedTrack(id))
-    if(engine.kind!=='native'&&needsInput&&(!navigator.mediaDevices?.getUserMedia||typeof MediaRecorder==='undefined')){notify('이 브라우저에서는 마이크 녹음을 사용할 수 없습니다.');return}
     const reservedTrack=projectRef.current.tracks.find(track=>track.id===target.trackId)??{...createTrack('audio'),name:'Recording'}
     const session=projectSession.current
     const attempt=++recordAttempt.current
     const current=()=>session===projectSession.current&&attempt===recordAttempt.current
     recordPreparingRef.current=true
     setRecordPreparing(true)
-    if(engine.kind!=='native'&&needsInput)inputCapture.setNeeded('record',true)
     let pendingCapture:TakeCapture|null=null
     let startedPlayback=false
     try{
-      if(engine.kind==='native'&&!projectRef.current.tracks.some(track=>track.id===reservedTrack.id)){
+      if(!projectRef.current.tracks.some(track=>track.id===reservedTrack.id)){
         commit(project=>({...project,tracks:[...project.tracks,reservedTrack]}),'','녹음 트랙 만들기')
         projectRef.current=commandSession.getSnapshot().history.present
         engine.setProject(projectRef.current)
       }
       await engine.resume();if(!current())return
-      if(engine.kind==='native'){await engine.prepareRecording(needsInput);if(!current()){engine.cancelRecordingPreparation();return}}
-      const stream=engine.kind==='native'||!needsInput?null:await inputCapture.acquire();if(!current())return
-      if(engine.kind!=='native'&&takeTrackIds.some(routedTrack)){await engine.prepareRouteRecording();if(!current())return}
+      await engine.prepareRecording(needsInput);if(!current()){engine.cancelRecordingPreparation();return}
       // Permission may have taken time. Read the current tempo and let playback
       // normalize its start before fixing the take's position and starting capture.
       engine.setProject(projectRef.current)
@@ -1592,7 +1542,6 @@ export default function App({projectId,navigating,navigationError,onHome,onNew,o
           if(!current()||active?.capture!==capture)return
           active.drafts=active.drafts.map(draft=>({...draft,status:'processing',elapsedSeconds:results.find(result=>result.trackId===draft.trackId)?.durationSeconds??draft.elapsedSeconds??capture.elapsedSeconds}))
           setRecordingDrafts(active.drafts);setRecording(false);setBusy('녹음 파일을 처리하는 중…')
-          inputCapture.setNeeded('record',false)
           if(engine.getSnapshot().playing)engine.pause()
           void(async()=>{
             try{await commitTakes(active,results,capture.compensationKnown,current)}
@@ -1606,20 +1555,10 @@ export default function App({projectId,navigating,navigationError,onHome,onNew,o
           })()
         },
       }
-      const deviceCapture=(trackIds:string[],partCallbacks:TakeCallbacks)=>createTakeCapture(engine as MultiTakeEngine,trackIds,partCallbacks,(trackId,single)=>{
-        if(engine.kind==='native')return engine.createRecording(trackId,single)
-        const mime=['audio/webm;codecs=opus','audio/mp4','audio/ogg;codecs=opus'].find(type=>MediaRecorder.isTypeSupported(type))
-        return new AudioRecording(new MediaRecorder(stream!,mime?{mimeType:mime}:undefined),single)
-      })
       const draftIds=drafts.map(draft=>draft.trackId)
-      // The native engine records every take in one session; a browser records routed takes from the graph.
-      const routedIds=engine.kind==='native'?[]:draftIds.filter(routedTrack),deviceIds=draftIds.filter(id=>!routedIds.includes(id))
-      capture=combineTakeCaptures([
-        ...(routedIds.length&&engine.kind!=='native'?[{trackIds:routedIds,create:(partCallbacks:TakeCallbacks)=>sessionCapture(engine.createRouteRecordings(routedIds,partCallbacks))}]:[]),
-        ...(deviceIds.length?[{trackIds:deviceIds,create:(partCallbacks:TakeCallbacks)=>deviceCapture(deviceIds,partCallbacks)}]:[]),
-      ],callbacks)
+      capture=createTakeCapture(engine as MultiTakeEngine,draftIds,callbacks,(trackId,single)=>engine.createRecording(trackId,single))
       pendingCapture=capture
-      recordRef.current={capture,stream,drafts}
+      recordRef.current={capture,drafts}
       await capture.start()
       if(!current()||recordRef.current?.capture!==capture){capture.dispose();return}
       // The native engine reports where each take really starts (after driver/PDC compensation).
@@ -1631,13 +1570,13 @@ export default function App({projectId,navigating,navigationError,onHome,onNew,o
       focusTrack(drafts[0].trackId,drafts.map(draft=>draft.trackId))
     }catch(e){
       pendingCapture?.dispose()
-      if(engine.kind==='native')engine.cancelRecordingPreparation()
+      engine.cancelRecordingPreparation()
       if(!current())return
-      recordRef.current=null;setRecordingDrafts([]);setRecording(false);inputCapture.setNeeded('record',false)
+      recordRef.current=null;setRecordingDrafts([]);setRecording(false)
       if(startedPlayback)engine.pause()
       notify(`녹음을 시작하지 못했습니다: ${e instanceof Error?e.message:'마이크 접근을 확인해주세요'}`)
     }finally{
-      if(current()){recordPreparingRef.current=false;setRecordPreparing(false);if(engine.kind!=='native')inputCapture.setNeeded('record',recordRef.current?.drafts[0]?.status==='recording')}
+      if(current()){recordPreparingRef.current=false;setRecordPreparing(false)}
     }
   }
   function newProject(chooseTemplate=false){setModal(null);if(chooseTemplate)onHome();else onNew()}
@@ -1849,7 +1788,7 @@ export default function App({projectId,navigating,navigationError,onHome,onNew,o
     <input ref={mediaInput} type="file" accept={MEDIA_FILE_ACCEPT} aria-label="오디오·MIDI 파일" multiple hidden onChange={e=>{if(e.target.files?.length)void addMediaFiles(e.target.files,importTarget.current.trackId,importTarget.current.beat??0,importTarget.current.sustainToLength===true)}}/>
     {headerMenu&&<ContextMenu x={headerMenu.x} y={headerMenu.y} items={headerMenu.items} label={`${headerMenu.label} 메뉴`} trigger={headerMenu.trigger} onClose={()=>setHeaderMenu(null)}/>}
     <Suspense fallback={null}>{modal==='mcp'&&<McpConnectionDialog client={bridgeClient} instanceId={instanceId} projectName={project.name} editsAllowed={aiEditsAllowed} onEditsAllowed={value=>{aiEditsAllowedRef.current=value;setAiEditsAllowed(value)}} onClose={()=>setModal(null)}/> }
-    {modal==='settings'&&<AudioSettingsDialog initialTab={settingsTab} engine={engine} midi={midi.service} inputCapture={inputCapture} settings={audioSettings} project={project} blockedReason={recording||recordPreparing?'녹음·녹음 준비가 끝난 뒤 적용할 수 있습니다.':busy?busy:null} onApply={applyAudioSettings} onClose={()=>{if(!audioApplyingRef.current)setModal(null)}}/>}</Suspense>
+    {modal==='settings'&&<AudioSettingsDialog initialTab={settingsTab} engine={engine} midi={midi.service} settings={audioSettings} project={project} blockedReason={recording||recordPreparing?'녹음·녹음 준비가 끝난 뒤 적용할 수 있습니다.':busy?busy:null} onApply={applyAudioSettings} onClose={()=>{if(!audioApplyingRef.current)setModal(null)}}/>}</Suspense>
     {palette&&<ColorPalette x={palette.x} y={palette.y} value={project.tracks.find(t=>t.id===palette.ids[0])?.color??''} onPick={hex=>changeTracks(palette.ids.map(id=>({id,patch:{color:hex}})),`${palette.ids.join()}:color`)} onClose={()=>setPalette(null)}/>}
     {headerConfig&&<HeaderConfigPopover x={headerConfig.x} y={headerConfig.y} config={trackHeader.headerConfig} onChange={headerConfig=>setTrackHeader(h=>({...h,headerConfig}))} onClose={()=>setHeaderConfig(null)}/>}
     {iconMenu&&iconTrack&&<ContextMenu x={iconMenu.x} y={iconMenu.y} label="트랙 아이콘" onClose={()=>setIconMenu(null)} items={[{label:'기본',icon:iconTrack.kind==='audio'?'wave':instrumentDef(iconTrack.instrument).icon,checked:!iconTrack.icon,onSelect:()=>editTrack(iconTrack.id,t=>{const {icon:_i,...rest}=t;return rest})},{type:'separator'},...TRACK_ICON_OPTIONS.map(([name,label])=>({label,icon:name,checked:iconTrack.icon===name,onSelect:()=>changeTrack(iconTrack.id,{icon:name})}))]}/>}

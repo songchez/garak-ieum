@@ -51,13 +51,12 @@ sh scripts/setup-rust.sh                                          # macOS / Linu
 pnpm desktop:dev          # Rust エンジン・C++ ホスト・アプリをビルドして Electron を起動
 pnpm desktop:build        # Windows x64 インストーラー (.exe)
 pnpm desktop:build:mac    # macOS arm64 DMG
-pnpm dev                  # ブラウザーで実行 (AudioWorklet 上の Rust エンジン)
-pnpm build                # Web ビルド (garak-engine.wasm を含む)
+pnpm build                # Electron レンダラー (型検査 + Vite)
 ```
 
-- Web アプリは `garak-engine.wasm` でのみ音を出すため、`pnpm dev` の前に `pnpm rust:wasm` で一度ビルドしてください。モジュールがない場合は音の代わりにエンジンの読み込みエラーを表示します(ビルドして再読み込み)。
-- ネイティブビルドは常に Rust エンジン(`rust/garak-ffi`)を cargo でビルドしてリンクします(0.3.3 から必須)。Rust は `scripts/setup-rust.ps1` / `setup-rust.sh` でインストールします。
-- Rust のコマンド(`pnpm rust:test`、`rust:check`、`rust:wasm`、`rust:build`)とツールチェーン表は [Rust オーディオコア](docs/RUST.md)(韓国語)にあります。
+- アプリはデスクトップ専用です。音は `garak-audio-host` と Rust エンジン(`rust/garak-ffi`)だけが出します。ブラウザー用 WASM オーディオエンジンはありません。
+- ネイティブビルドは常に Rust エンジンを cargo でビルドしてリンクします(0.3.3 から必須)。Rust は `scripts/setup-rust.ps1` / `setup-rust.sh` でインストールします。
+- Rust のコマンド(`pnpm rust:test`、`rust:check`、`rust:build`)とツールチェーン表は [Rust オーディオコア](docs/RUST.md)(韓国語)にあります。
 
 テスト用コマンド、署名、リリース手順は [デスクトップガイド](docs/DESKTOP.md#4-소스에서-실행하고-빌드하기) と [リリース手順](docs/RELEASING.md)(韓国語)を参照してください。
 
@@ -67,22 +66,19 @@ pnpm build                # Web ビルド (garak-engine.wasm を含む)
 flowchart TD
   UI["React エディター · MCP"] --> S["ProjectSession (src/core)"]
   S --> C["レンダラー: NativeTimelineCompiler<br/>RenderPlan → project.set / project.patch"]
-  C -->|"Electron IPC"| H["デスクトップ: garak-audio-host (C++ シェル)<br/>デバイス I/O · VST3 ホストノード<br/>トランスポート・マスター · render-ahead リング · 録音"]
-  C -->|"メッセージ · SharedArrayBuffer リング"| W["Web: AudioWorklet<br/>garak-engine.wasm"]
+  C -->|"Electron IPC · バイナリスナップショット"| H["デスクトップ: garak-audio-host (C++ シェル)<br/>デバイス I/O · VST3 ホストノード<br/>トランスポート・マスター · render-ahead リング · 録音"]
   H -->|"C ABI (garak-ffi)"| E["Rust エンジン rust/garak-engine<br/>トラック · 内蔵音源 · ギターリグ · ミックス · センド/リターン · ルート"]
-  W -->|"WASM (garak-engine-wasm)"| E
   E --> D["rust/garak-dsp (no_std)<br/>エフェクト · 音源ボイス"]
 ```
 
 - **単一のプロジェクトモデル** — 画面(React)からの編集も AI(MCP)からの編集も、`src/core` の `ProjectSession` と検証済みコマンドを経由します。プロジェクトはシリアライズ可能なデータで、Undo/Redo の履歴を共有します。
 - **ローカル保存** — プロジェクトと元のオーディオは IndexedDB に自動保存され、`.garak` ファイルに書き出して別のマシンで作業を続けられます。アカウントやクラウドのバックエンドはありません。
-- **一つの Rust エンジン、二つのホスト** — `rust/garak-engine` がタイムラインからマスター前の合算まで、トラック・内蔵音源・ギターリグ・エフェクト(시김새)・センド/リターン・トラックルートをレンダリングします。デスクトップは C ABI(`rust/garak-ffi`、ヘッダーは `rust/garak-ffi/include`)で、ブラウザーは WASM(`rust/garak-engine-wasm`)で同じコードを使います。エフェクトと音源ボイスは `rust/garak-dsp`(`no_std`)にあります。
-- **デスクトップ: 薄い C++ シェル** — `garak-audio-host` の `RenderEngine` はデバイス I/O(ASIO・WASAPI・Core Audio)、VST3(エンジンがコールバックで呼ぶホストノード)、トランスポート・マスターバス・メトロノーム、render-ahead リング、録音を担当し、トラックのレンダリングは Rust エンジンに任せます。トラックは処理レベルごとにワーカースレッドで並列にレンダリングされ、結果は 1 スレッドとビット単位で一致します。ネイティブエンジンが使えない場合はエラーを表示し、Web Audio へ黙って切り替えることはしません。
-- **Web: AudioWorklet** — `garak-engine.wasm` が AudioWorklet で動作し、メーターブロック・ライブイベントリング(SharedArrayBuffer)、入力モニタリング、録音タップを扱います。書き出しは Worker で同じエンジンを使ってオフラインレンダリングします。Web で唯一のレンダラーで、代替経路はありません。ブラウザーが AudioWorklet・WebAssembly に対応していないかモジュールを読み込めない場合は明確なエラーを表示し、エンジンが拒否したプロジェクトは理由を示して再生・書き出しが失敗します。
+- **一つの Rust エンジン、一つのネイティブホスト** — `rust/garak-engine` がタイムラインからマスター前の合算まで、トラック・内蔵音源・ギターリグ・エフェクト(시김새)・センド/リターン・トラックルートをレンダリングします。デスクトップは C ABI(`rust/garak-ffi`、ヘッダーは `rust/garak-ffi/include`)で `garak-audio-host` にリンクします。エフェクトと音源ボイスは `rust/garak-dsp`(`no_std`)にあります。
+- **デスクトップ: 薄い C++ シェル** — `garak-audio-host` の `RenderEngine` はデバイス I/O(ASIO・WASAPI・Core Audio)、VST3(エンジンがコールバックで呼ぶホストノード)、トランスポート・マスターバス・メトロノーム、render-ahead リング、録音を担当し、トラックのレンダリングは Rust エンジンに任せます。トラックは処理レベルごとにワーカースレッドで並列にレンダリングされ、結果は 1 スレッドとビット単位で一致します。ネイティブエンジンが使えない場合はエラーを表示します。ブラウザー音声には切り替えません。
 - **レンダー差分プロトコル** — レンダラーは最初に計画全体(`project.set`)を、その後は変更されたトラックだけ(`project.patch`)を送ります。エンジンは制御スレッドの `Controller` とオーディオスレッドの `Renderer` に分かれ、ロックフリーのキューだけで通信するため、オーディオスレッドは割り当てやロックをせず、バッファーごとに JavaScript や IPC の応答を待つこともありません。
 - **オフライン処理** — ピッチ編集(Signalsmith WASM)とオーディオワープは Worker で新しい PCM アセットをレンダリングし、元のオーディオはそのまま保持します。
 
-> **旧エンジン:** 0.3.3 でデスクトップの C++ トラック経路・C++ エフェクト DSP・C++ IEUM WAVE シンセと、Web の旧 TS・Web Audio エンジンとそのスイッチ(`garak.rustEngine`、`garak.rustDsp`)を削除しました。両ホストとも Rust エンジンだけでレンダリングします。
+> **旧エンジン:** 0.3.3 でデスクトップの C++ トラック経路・C++ エフェクト DSP・C++ IEUM WAVE シンセを削除しました。その後、ブラウザー用 `garak-engine.wasm` と AudioWorklet ホストも削除しました。レンダリングはネイティブ Rust エンジンだけです。回帰は `cargo test --workspace` とネイティブのゴールデンテストが担当します。
 
 詳しくは(韓国語):[アーキテクチャ](docs/ARCHITECTURE.md) · [Rust レンダーエンジン](docs/RUST_ENGINE.md) · [Rust オーディオコア](docs/RUST.md) · [レンダー差分プロトコル](docs/RENDER_DIFF_PROTOCOL.md) · [ネイティブオーディオ](docs/NATIVE_AUDIO.md)
 
