@@ -5,6 +5,7 @@ import { crossedDragThreshold, dragModifiers, isShortcutSuppressed, isUnmodified
 import { GM_KIT_NAMES, instrumentDef } from '../core/instruments'
 import { pitchClassName, pitchName } from '../core/pitch'
 import { contrastTextColor } from '../core/colors'
+import { getThemeSnapshot, subscribeTheme } from '../core/theme'
 import { applyMidiNoteEdits, midiEditorClip } from '../core/midiRegions'
 import { musicalGrid, musicalGridStyle, musicalRulerMarks, musicalSpan } from '../core/musicalGrid'
 import { snapToEdges } from '../core/edgeSnap'
@@ -20,6 +21,7 @@ import { QuantizePopover, loadPianoQuantize, savePianoQuantize, type PianoQuanti
 import { quantizeNotes } from '../core/quantize'
 import type { ContextMenuItem } from './ContextMenu'
 import { useZoomHandle, useZoomWheel } from './useZoomWheel'
+import { noteHitsBeatRange, partitionPianoNotes, pianoNoteWindow } from './pianoViewport'
 import { ZoomControls } from './ZoomControls'
 import './PianoRoll.css'
 
@@ -36,7 +38,8 @@ const noSubscription = () => () => {}
 
 /** The clip-local playhead beat, or null when outside the clip / no transport. Re-renders only its caller. */
 function useLocalPlayhead(source: PlayheadSource | undefined, beat: number | undefined, clipStart: number, clipLength: number): number | null {
-  const absolute = useSyncExternalStore(source?.subscribe ?? noSubscription, () => source ? source.getBeat() : beat ?? null)
+  const read = () => source ? source.getBeat() : beat ?? null
+  const absolute = useSyncExternalStore(source?.subscribe ?? noSubscription, read, read)
   if (absolute === null || absolute === undefined) return null
   const local = absolute - clipStart
   return local >= 0 && local <= clipLength ? local : null
@@ -131,6 +134,76 @@ const byTime = (a: MidiNote, b: MidiNote) => a.start - b.start || a.pitch - b.pi
 const sameNote = (a: MidiNote, b: MidiNote) => a.start === b.start && a.pitch === b.pitch && a.duration === b.duration && a.velocity === b.velocity
 const newId = () => `note-${typeof crypto.randomUUID === 'function' ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(36).slice(2)}`}`
 
+interface NoteActionBag {
+  begin(event: PointerEvent<HTMLElement>, note: MidiNote, mode: 'move' | 'resize' | 'resize-left'): void
+  focus(id: string): void
+  activate(note: MidiNote): void
+  remove(id: string): void
+  hover(pitch: number | null): void
+  menu(event: MouseEvent<HTMLElement>, note: MidiNote): void
+}
+
+/** One note button. Callbacks live on a ref so a parent render does not break this memo. */
+const PianoNote = memo(function PianoNote({ note, original, selected, dragging, left, width, top, rowHeight, velocity, beatUnit, snap, drumMode, drawMode, label, caption, showLabel, altLabel, actions }: {
+  note: MidiNote; original: MidiNote; selected: boolean; dragging: boolean; left: number; width: number; top: number; rowHeight: number
+  velocity: number; beatUnit: number; snap: number; drumMode: boolean; drawMode: boolean; label: string; caption: string; showLabel: boolean; altLabel: string
+  actions: RefObject<NoteActionBag | null>
+}) {
+  return <button
+    type="button" data-note-id={note.id}
+    className={`piano-note${selected ? ' piano-note--selected' : ''}${dragging ? ' piano-note--dragging' : ''}`}
+    style={{ left, width, top, height: rowHeight - 4, borderWidth: width < 2 ? 0 : undefined, '--note-velocity': clamp(velocity, 0.1, 1) } as CSSProperties}
+    onFocus={() => actions.current?.focus(note.id)}
+    onPointerDown={event => actions.current?.begin(event, original, 'move')}
+    onMouseEnter={() => actions.current?.hover(note.pitch)}
+    onMouseLeave={() => actions.current?.hover(null)}
+    onClick={event => { event.stopPropagation(); if (event.detail === 0) actions.current?.activate(note) }}
+    onDoubleClick={event => { event.stopPropagation(); if (!drawMode) actions.current?.remove(note.id) }}
+    onKeyUp={event => { if (event.key === ' ') event.preventDefault() }}
+    onContextMenu={event => actions.current?.menu(event, note)}
+    aria-label={`${label}, ${Number((note.start / beatUnit + 1).toFixed(3))}박 위치, 길이 ${Number((note.duration / beatUnit).toFixed(3))}박, 세기 ${Math.round(velocity * 127)}`}
+    aria-pressed={selected}
+    title={drawMode ? `${label} · 클릭해 삭제 (그리기 모드)` : `${label} · ${snap > 0 ? '격자에 맞춰' : '자유롭게'} 드래그 이동 · 더블 클릭 삭제 · ←→ 격자 한 칸 · ↑↓ ${drumMode ? '한 행' : '반음 · ⇧↑↓ 옥타브'} · ⇧←→ 길이 · ${altLabel.replace('+', '')} 드래그 복사 · 양 끝으로 길이 조절`}
+  >
+    {showLabel && <span className="piano-note-label">{caption}</span>}
+    <span className="piano-note-velocity" aria-hidden="true" />
+    {width >= 18 && <span className="piano-note-resize piano-note-resize--left" onPointerDown={event => actions.current?.begin(event, original, 'resize-left')} title="드래그하여 음표 시작 위치 조절" aria-hidden="true" />}
+    <span className="piano-note-resize" style={{ width: Math.min(7, width / 3) }} onPointerDown={event => actions.current?.begin(event, original, 'resize')} title="드래그하여 음표 길이 조절" aria-hidden="true" />
+  </button>
+})
+
+/** Overflow notes in a dense window: one canvas for the visible slice, not a button each. */
+const PianoNoteShade = memo(function PianoNoteShade({ notes, rows, beat0, beat1, row0, row1, beatWidth, rowHeight, clipLength, selected }: {
+  notes: readonly MidiNote[]; rows: ReadonlyMap<number, number>; beat0: number; beat1: number; row0: number; row1: number
+  beatWidth: number; rowHeight: number; clipLength: number; selected: ReadonlySet<string>
+}) {
+  const ref = useRef<HTMLCanvasElement>(null)
+  const theme = useSyncExternalStore(subscribeTheme, getThemeSnapshot, getThemeSnapshot)
+  const width = Math.max(1, (beat1 - beat0) * beatWidth)
+  const height = Math.max(1, (row1 - row0 + 1) * rowHeight)
+  useLayoutEffect(() => {
+    const canvas = ref.current
+    if (!canvas) return
+    const dpr = Math.min(2, window.devicePixelRatio || 1)
+    const bitmapWidth = Math.max(1, Math.ceil(width * dpr)), bitmapHeight = Math.max(1, Math.ceil(height * dpr))
+    if (canvas.width !== bitmapWidth || canvas.height !== bitmapHeight) { canvas.width = bitmapWidth; canvas.height = bitmapHeight }
+    const ctx = canvas.getContext('2d')
+    if (!ctx) return
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
+    ctx.clearRect(0, 0, width, height)
+    ctx.fillStyle = getComputedStyle(canvas).color
+    for (const note of notes) {
+      const row = rows.get(note.pitch)
+      if (row === undefined) continue
+      const span = Math.min(note.duration, Math.max(0, clipLength - note.start))
+      ctx.globalAlpha = selected.has(note.id) ? 0.9 : 0.45 + note.velocity * 0.45
+      ctx.fillRect(note.start * beatWidth - beat0 * beatWidth, (row - row0) * rowHeight + 2, Math.max(1, span * beatWidth), Math.max(1, rowHeight - 4))
+    }
+    ctx.globalAlpha = 1
+  }, [notes, rows, beat0, beat1, row0, row1, beatWidth, rowHeight, clipLength, selected, theme, width, height])
+  return <canvas ref={ref} className="piano-note-shade" style={{ left: beat0 * beatWidth, top: row0 * rowHeight, width, height }} aria-hidden="true" />
+})
+
 function PianoRoll({ clip: sourceClip, color, instrument, onChange, onPreview, playheadBeat, playhead, beatsPerBar = 4, beatUnit = 1, snap: snapProp, onSnapChange, zoom: zoomProp, onZoomChange, zoomRef, commandRef, onSeek }: PianoRollProps) {
   const clip = useMemo(() => midiEditorClip(sourceClip), [sourceClip])
   const scrollRef = useRef<HTMLDivElement>(null)
@@ -143,7 +216,8 @@ function PianoRoll({ clip: sourceClip, color, instrument, onChange, onPreview, p
   const anchorRef = useRef<string | null>(null)
   const pendingFocusRef = useRef<string | null>(null)
   const pointerFocusRef = useRef(false)
-  const [viewport, setViewport] = useState({ width: 760, height: 300, left: 0 })
+  const [viewport, setViewport] = useState({ width: 760, height: 300, left: 0, top: 0 })
+  const scrollFrame = useRef(0)
   const viewportWidth = viewport.width
   const [zoomState, setZoomState] = useState<PianoZoom>({ ppb: null, rowHeight: ROW_HEIGHT })
   const zoom = zoomProp ?? zoomState
@@ -291,6 +365,19 @@ function PianoRoll({ clip: sourceClip, color, instrument, onChange, onPreview, p
     const visible = scroll.clientWidth - KEY_WIDTH
     if (x < scroll.scrollLeft + 8) scroll.scrollLeft = Math.max(0, x - 24)
     else if (x > scroll.scrollLeft + visible - 8) scroll.scrollLeft = x - visible + 48
+    syncViewport()
+  }
+
+  /** Keeps the virtual note window on programmatic scrolls, which may not emit a scroll event. */
+  function syncViewport() {
+    const node = scrollRef.current
+    if (!node) return
+    const left = node.scrollLeft, top = node.scrollTop
+    const width = node.clientWidth, height = node.clientHeight
+    setViewport(previous => {
+      const next = { width: width > 0 ? width : previous.width, height: height > 0 ? height : previous.height, left, top }
+      return previous.left === next.left && previous.top === next.top && previous.width === next.width && previous.height === next.height ? previous : next
+    })
   }
 
   /** Home: the clip start; pressed again at the clip start, the project start. End: the clip end. */
@@ -300,6 +387,7 @@ function PianoRoll({ clip: sourceClip, color, instrument, onChange, onPreview, p
     if (Math.abs(absolute - clip.startBeat) > 1e-6) seekLocal(0)
     else onSeek(0)
     if (scrollRef.current) scrollRef.current.scrollLeft = 0
+    syncViewport()
   }
 
   function goEnd() {
@@ -397,11 +485,16 @@ function PianoRoll({ clip: sourceClip, color, instrument, onChange, onPreview, p
   useEffect(() => {
     const element = scrollRef.current
     if (!element) return
-    const update = () => setViewport({ width: element.clientWidth, height: element.clientHeight, left: element.scrollLeft })
+    const update = () => {
+      const width = element.clientWidth, height = element.clientHeight
+      if (width <= 0 || height <= 0) return
+      const left = element.scrollLeft, top = element.scrollTop
+      setViewport(previous => previous.width === width && previous.height === height && previous.left === left && previous.top === top ? previous : { width, height, left, top })
+    }
     update()
     const observer = new ResizeObserver(update)
     observer.observe(element)
-    return () => observer.disconnect()
+    return () => { observer.disconnect(); if (scrollFrame.current) cancelAnimationFrame(scrollFrame.current) }
   }, [])
 
   useEffect(() => {
@@ -418,6 +511,7 @@ function PianoRoll({ clip: sourceClip, color, instrument, onChange, onPreview, p
       const nearestRow = pitches.reduce((best, pitch, index) => Math.abs(pitch - centerPitch) < Math.abs(pitches[best] - centerPitch) ? index : best, 0)
       scroll.scrollTop = Math.max(0, nearestRow * ROW - (scroll.clientHeight - RULER_HEIGHT) / 2 + ROW / 2)
       scroll.scrollLeft = 0
+      syncViewport()
     })
     return () => cancelAnimationFrame(frame)
     // A clip's scroll position is preserved while editing its notes.
@@ -435,14 +529,15 @@ function PianoRoll({ clip: sourceClip, color, instrument, onChange, onPreview, p
     const bottom = scroll.clientHeight - paneHeight
     if (row * ROW < scroll.scrollTop) scroll.scrollTop = Math.max(0, (row - 1) * ROW)
     else if (RULER_HEIGHT + (row + 1) * ROW > scroll.scrollTop + bottom) scroll.scrollTop = RULER_HEIGHT + (row + 2) * ROW - bottom
+    syncViewport()
   })
 
   useEffect(() => {
     const id = pendingFocusRef.current
     if (!id) return
-    pendingFocusRef.current = null
     const button = [...(canvasRef.current?.querySelectorAll<HTMLElement>('.piano-note') ?? [])].find(element => element.dataset.noteId === id)
     if (!button) return
+    pendingFocusRef.current = null
     pointerFocusRef.current = true
     button.focus()
     pointerFocusRef.current = false
@@ -502,6 +597,7 @@ function PianoRoll({ clip: sourceClip, color, instrument, onChange, onPreview, p
     if (!scroll) return
     if (x) scroll.scrollLeft = Math.max(0, x.beat * beatWidth + KEY_WIDTH - x.px)
     if (y) scroll.scrollTop = Math.max(0, y.row * ROW + RULER_HEIGHT - y.py)
+    if (x || y) syncViewport()
   })
 
   const labelForPitch = (pitch: number) => drumMode ? DRUM_NAMES[pitch] ?? pitchName(pitch) : pitchName(pitch)
@@ -1236,6 +1332,35 @@ function PianoRoll({ clip: sourceClip, color, instrument, onChange, onPreview, p
     </div>
   }
 
+  const noteView = useMemo(() => pianoNoteWindow(viewport, {
+    beatWidth, rowHeight: ROW, paneHeight, keyWidth: KEY_WIDTH, rulerHeight: RULER_HEIGHT, pitchCount: pitches.length,
+  }), [viewport, beatWidth, ROW, paneHeight, pitches.length])
+  const noteActions = useRef<NoteActionBag | null>(null)
+  noteActions.current = {
+    begin: beginNoteGesture,
+    focus: id => { if (!pointerFocusRef.current && !selectedIds.has(id)) { setSelectedIds(new Set([id])); anchorRef.current = id } },
+    activate: note => { setSelectedIds(new Set([note.id])); anchorRef.current = note.id; audition(note.pitch) },
+    remove: deleteNote,
+    hover: pitch => setHoveredPitch(pitch),
+    menu: (event, note) => {
+      if (!selectedIds.has(note.id)) { setSelectedIds(new Set([note.id])); anchorRef.current = note.id }
+      openMenu(event, 'note')
+    },
+  }
+  const gesture = gestureRef.current
+  const pinnedKey = [
+    pendingFocusRef.current ?? '', anchorRef.current ?? '',
+    gesture?.kind === 'note' || gesture?.kind === 'velocity' ? gesture.anchorId : gesture?.kind === 'draw' ? gesture.note.id : '',
+    typeof document !== 'undefined' && document.activeElement instanceof HTMLElement ? document.activeElement.dataset.noteId ?? '' : '',
+  ].join('\0')
+  const placed = useMemo(() => partitionPianoNotes(notes, pitchRows, noteView, beatWidth, clip.lengthBeats, new Set(pinnedKey.split('\0').filter(Boolean))), [notes, pitchRows, noteView, beatWidth, clip.lengthBeats, pinnedKey])
+  const velocityNotes = useMemo(() => {
+    const inTime = notes.filter(note => noteHitsBeatRange(note, noteView.beat0, noteView.beat1))
+    if (!placed.shaded.length) return inTime
+    const buttons = new Set(placed.buttons.map(note => note.id))
+    return inTime.filter(note => buttons.has(note.id))
+  }, [notes, noteView, placed])
+
   return (
     <section className={`piano-roll${drumMode ? ' piano-roll--drums' : ''}${ROW < COMPACT_ROW ? ' piano-roll--compact' : ''}${drawMode ? ' piano-roll--draw' : ''}`} style={style} ref={rootRef} tabIndex={0} data-keyboard-scope="piano" onKeyDown={handleKeyDown}
       onContextMenu={event => { if (event.target === event.currentTarget) openMenu(event, 'grid', 0) }} aria-label="피아노롤 음표 편집기">
@@ -1283,7 +1408,16 @@ function PianoRoll({ clip: sourceClip, color, instrument, onChange, onPreview, p
         </div>
       </header>
 
-      <div className="piano-scroll" ref={scrollRef} onScroll={event => { const left = event.currentTarget.scrollLeft; setViewport(previous => previous.left === left ? previous : { ...previous, left }) }}>
+      <div className="piano-scroll" ref={scrollRef} onScroll={() => {
+        if (scrollFrame.current) return
+        scrollFrame.current = requestAnimationFrame(() => {
+          scrollFrame.current = 0
+          const node = scrollRef.current
+          if (!node) return
+          const left = node.scrollLeft, top = node.scrollTop
+          setViewport(previous => previous.left === left && previous.top === top ? previous : { ...previous, left, top })
+        })
+      }}>
         <div className="piano-content" style={{ width: gridWidth + KEY_WIDTH, height: gridHeight + RULER_HEIGHT + paneHeight }}>
           <div className="piano-ruler" style={{ height: RULER_HEIGHT }}>
             <div className="piano-ruler-corner" style={{ width: KEY_WIDTH }}>NOTE</div>
@@ -1328,38 +1462,16 @@ function PianoRoll({ clip: sourceClip, color, instrument, onChange, onPreview, p
               <div className="piano-grid-rows" aria-hidden="true">
                 {pitches.map(pitch => <div key={pitch} className={`piano-grid-row${!drumMode && isBlackKey(pitch) ? ' piano-grid-row--black' : ''}${pitch % 12 === 0 ? ' piano-grid-row--octave' : ''}`} style={{ height: ROW }} />)}
               </div>
-              {notes.map(note => {
+              {placed.shaded.length > 0 && <PianoNoteShade notes={placed.shaded} rows={pitchRows} beat0={noteView.beat0} beat1={noteView.beat1} row0={noteView.row0} row1={noteView.row1} beatWidth={beatWidth} rowHeight={ROW} clipLength={clip.lengthBeats} selected={selectedIds} />}
+              {placed.buttons.map(note => {
                 const row = pitchRows.get(note.pitch)
                 if (row === undefined) return null
                 const original = clipNotesById.get(note.id) ?? note
                 const selected = selectedIds.has(note.id)
                 const geometry = musicalSpan(note.start, Math.min(note.duration, clip.lengthBeats - note.start), beatWidth)
-                const width = geometry.width
                 const noteVelocity = selected && sliderDraft !== null ? sliderDraft : note.velocity
-                return <button
-                  type="button" key={note.id} data-note-id={note.id}
-                  className={`piano-note${selected ? ' piano-note--selected' : ''}${draft && selected ? ' piano-note--dragging' : ''}`}
-                  style={{ ...geometry, top: row * ROW + 2, height: ROW - 4, borderWidth: width < 2 ? 0 : undefined, '--note-velocity': clamp(noteVelocity, 0.1, 1) } as CSSProperties}
-                  onFocus={() => { if (!pointerFocusRef.current && !selectedIds.has(note.id)) { setSelectedIds(new Set([note.id])); anchorRef.current = note.id } }}
-                  onPointerDown={event => beginNoteGesture(event, original, 'move')}
-                  onMouseEnter={() => setHoveredPitch(note.pitch)}
-                  onMouseLeave={() => setHoveredPitch(null)}
-                  onClick={event => { event.stopPropagation(); if (event.detail === 0) { setSelectedIds(new Set([note.id])); anchorRef.current = note.id; audition(note.pitch) } }}
-                  onDoubleClick={event => { event.stopPropagation(); if (!drawMode) deleteNote(note.id) }}
-                  onKeyUp={event => { if (event.key === ' ') event.preventDefault() }}
-                  onContextMenu={event => {
-                    if (!selectedIds.has(note.id)) { setSelectedIds(new Set([note.id])); anchorRef.current = note.id }
-                    openMenu(event, 'note')
-                  }}
-                  aria-label={`${labelForPitch(note.pitch)}, ${Number((note.start / beatUnit + 1).toFixed(3))}박 위치, 길이 ${Number((note.duration / beatUnit).toFixed(3))}박, 세기 ${Math.round(noteVelocity * 127)}`}
-                  aria-pressed={selected}
-                  title={drawMode ? `${labelForPitch(note.pitch)} · 클릭해 삭제 (그리기 모드)` : `${labelForPitch(note.pitch)} · ${snap > 0 ? '격자에 맞춰' : '자유롭게'} 드래그 이동 · 더블 클릭 삭제 · ←→ 격자 한 칸 · ↑↓ ${drumMode ? '한 행' : `반음 · ⇧↑↓ 옥타브`} · ⇧←→ 길이 · ${altLabel.replace('+', '')} 드래그 복사 · 양 끝으로 길이 조절`}
-                >
-                  {width > 34 && ROW >= COMPACT_ROW && <span className="piano-note-label">{drumMode ? DRUM_NAMES[note.pitch]?.replace('CLOSED HAT', 'CH').replace('OPEN HAT', 'OH') ?? pitchName(note.pitch) : pitchName(note.pitch)}</span>}
-                  <span className="piano-note-velocity" aria-hidden="true" />
-                  {width >= 18 && <span className="piano-note-resize piano-note-resize--left" onPointerDown={event => beginNoteGesture(event, original, 'resize-left')} title="드래그하여 음표 시작 위치 조절" aria-hidden="true" />}
-                  <span className="piano-note-resize" style={{ width: Math.min(7, width / 3) }} onPointerDown={event => beginNoteGesture(event, original, 'resize')} title="드래그하여 음표 길이 조절" aria-hidden="true" />
-                </button>
+                const caption = drumMode ? DRUM_NAMES[note.pitch]?.replace('CLOSED HAT', 'CH').replace('OPEN HAT', 'OH') ?? pitchName(note.pitch) : pitchName(note.pitch)
+                return <PianoNote key={note.id} note={note} original={original} selected={selected} dragging={!!draft && selected} left={geometry.left} width={geometry.width} top={row * ROW + 2} rowHeight={ROW} velocity={noteVelocity} beatUnit={beatUnit} snap={snap} drumMode={drumMode} drawMode={drawMode} label={labelForPitch(note.pitch)} caption={caption} showLabel={geometry.width > 34 && ROW >= COMPACT_ROW} altLabel={altLabel} actions={noteActions} />
               })}
               {marquee && <div className="piano-marquee" style={marquee} aria-hidden="true" />}
               {alignmentBeat !== null && <div className="piano-alignment-guide" style={{ left: alignmentBeat * beatWidth }} aria-hidden="true" />}
@@ -1380,7 +1492,7 @@ function PianoRoll({ clip: sourceClip, color, instrument, onChange, onPreview, p
           {showVelocity && !velocityCollapsed && <div className="piano-velocity-lane" style={{ height: laneHeight('velocity'), bottom: lanesHeight }}>
             <div className="piano-velocity-corner" style={{ width: KEY_WIDTH }}>{collapseButton('velocity')}</div>
             <div className="piano-velocity-bars" style={{ width: gridWidth, ...gridStyle }} {...pointerHandlers} aria-hidden="true">
-              {[...notes].sort((a, b) => Number(selectedIds.has(a.id)) - Number(selectedIds.has(b.id))).map(note => {
+              {[...velocityNotes].sort((a, b) => Number(selectedIds.has(a.id)) - Number(selectedIds.has(b.id))).map(note => {
                 const selected = selectedIds.has(note.id)
                 const noteVelocity = selected && sliderDraft !== null ? sliderDraft : note.velocity
                 const original = clipNotesById.get(note.id) ?? note

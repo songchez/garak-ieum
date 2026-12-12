@@ -148,4 +148,30 @@ describe('native sync planning', () => {
     // Master volume is a header field a patch carries.
     expect(planNativeSync(base, compile(compiler, { ...p, masterVolume: .5 }, 2)).method).toBe('project.patch')
   })
+
+  it('ignores rebuilt light objects with the same content and still sees a nested edit', () => {
+    const compiler = new NativeTimelineCompiler()
+    const base = compile(compiler, project([dense('a', 80)]), 1)
+    const track = base.tracks[0]
+    const source = track.source as { kind: string; params?: Record<string, number> }
+    const rebuilt = {
+      ...base, revision: base.revision + 1, tracks: [{
+        ...track,
+        source: { ...source, ...(source.params ? { params: { ...source.params } } : {}) },
+        inserts: track.inserts.map(insert => ({ ...insert, params: { ...insert.params } })),
+      }],
+    }
+    // New object identities must not force a patch: the compiler allocates these on every compile.
+    expect(planNativeSync(base, rebuilt).changed).toEqual([])
+    const tweaked = {
+      ...base, revision: base.revision + 1, tracks: [{
+        ...track,
+        source: { ...source, params: { ...source.params, cutoff: (source.params?.cutoff ?? 0) + 0.1 } },
+      }],
+    }
+    const edit = planNativeSync(base, tweaked)
+    expect(edit.method).toBe('project.patch')
+    expect(edit.changed).toEqual(['a'])
+    expect(edit.binary).toBeNull()
+  })
 })
