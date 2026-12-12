@@ -3,10 +3,10 @@ import { spawn } from 'node:child_process'
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
-import { createInterface } from 'node:readline'
 import { fileURLToPath } from 'node:url'
 import { createServer } from 'vite'
 import { NativeAudioService } from '../dist-desktop/native-audio.js'
+import { decodeSnapshotFrame, peekSnapshotResponse, SNAPSHOT_RESPONSE_MARK } from '../dist-desktop/snapshotFrame.js'
 
 const root = fileURLToPath(new URL('../', import.meta.url))
 const args = process.argv.slice(2)
@@ -39,14 +39,39 @@ async function withTestHost(operation) {
   child.on('error', error => { diagnostics += error.message })
   child.stdin.on('error', error => { diagnostics += error.message })
   const exited = new Promise(resolve => child.once('close', (code, signal) => resolve({ code, signal })))
-  const output = createInterface({ input: child.stdout })
-  const lines = output[Symbol.asyncIterator]()
+  // stdout mixes JSON lines with the 0x1E snapshot frame. A line reader would stop inside the frame.
+  let buffer = Buffer.alloc(0)
+  const waiters = []
+  const pump = () => {
+    while (waiters.length && buffer.length) {
+      if (buffer[0] === SNAPSHOT_RESPONSE_MARK) {
+        const peeked = peekSnapshotResponse(buffer)
+        if (peeked.status === 'partial') return
+        const waiter = waiters.shift()
+        if (peeked.status === 'invalid') { waiter.reject(new Error('Invalid snapshot frame')); buffer = Buffer.alloc(0); return }
+        const frame = Buffer.from(peeked.frame)
+        buffer = buffer.subarray(peeked.consumed)
+        if (buffer.byteOffset > 65536) buffer = Buffer.from(buffer)
+        try { waiter.resolve({ id: peeked.id, ok: true, result: decodeSnapshotFrame(frame) }) }
+        catch (error) { waiter.reject(error) }
+        continue
+      }
+      const newline = buffer.indexOf(0x0a)
+      if (newline < 0) return
+      const line = buffer.subarray(0, newline).toString('utf8')
+      buffer = buffer.subarray(newline + 1)
+      if (buffer.byteOffset > 65536) buffer = Buffer.from(buffer)
+      const waiter = waiters.shift()
+      try { waiter.resolve(JSON.parse(line)) }
+      catch (error) { waiter.reject(error) }
+    }
+  }
+  child.stdout.on('data', chunk => { buffer = buffer.length ? Buffer.concat([buffer, chunk]) : Buffer.from(chunk); pump() })
+  const nextMessage = () => new Promise((resolve, reject) => { waiters.push({ resolve, reject }); pump() })
   const request = async (method, params = {}) => {
     const requestId = ++id
     child.stdin.write(JSON.stringify({ id: requestId, method, params }) + '\n')
-    const line = await within(lines.next(), 'Native test request ' + method)
-    assert.equal(line.done, false, 'Native test process closed: ' + diagnostics)
-    const response = JSON.parse(line.value)
+    const response = await within(nextMessage(), 'Native test request ' + method)
     assert.equal(response.id, requestId)
     if (!response.ok) throw new Error(response.error?.message ?? 'Native test request failed')
     return response.result
@@ -57,7 +82,7 @@ async function withTestHost(operation) {
     try {
       const result = await within(exited, 'Native test shutdown')
       assert.equal(result.code, 0, diagnostics || String(result.signal))
-    } finally { if (child.exitCode === null) child.kill(); output.close() }
+    } finally { if (child.exitCode === null) child.kill() }
   }
 }
 const source = instrumentId => ({ kind: 'builtin-synth', instrumentId, isKit: instrumentId === 'drums', params: {} })
