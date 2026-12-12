@@ -8,14 +8,16 @@
 //! rounding would disagree with the scalar `a * b + c`.
 //!
 //! Where the baseline target has a two-wide `f64` instruction, one instruction does both channels:
-//! - **wasm32** `simd128` (`f64x2`), on by default in `rust/.cargo/config.toml`.
-//! - **aarch64** NEON (`float64x2_t`). Advanced SIMD f64 is baseline on Apple Silicon and every
-//!   standard aarch64 target, so no extra `target-feature` is required.
-//! - **x86_64** SSE2 (`__m128d`). SSE2 is baseline on every x86_64 target. Two `f64` lanes are a
-//!   128-bit vector; AVX does not make that pair wider (AVX's extra width is four lanes). When a
-//!   build also enables AVX, LLVM encodes these same SSE2 intrinsics with the VEX prefix
-//!   (`vmulpd` / `vaddpd`), still two lanes and still not fused, so an AVX binary does not mix
-//!   legacy SSE with VEX.
+//! - **wasm32** `simd128` (`f64x2`), on by default in `rust/.cargo/config.toml`. The value is a
+//!   `v128` (the wasm ABI already requires that alignment).
+//! - **aarch64** NEON and **x86_64** SSE2. The bits stay in a `[f64; 2]` (align 8), the same layout
+//!   as the scalar pair. The effect object is caller-owned (`garak_rs_fx_align`) and is moved
+//!   through the engine graph; storing an `__m128d` / `float64x2_t` raised that object's alignment
+//!   to 16 and Windows faulted on the aligned move. Each operation loads with an unaligned move
+//!   (`movupd`, or a NEON lane insert), computes, and stores the bits back. SSE2 is baseline on
+//!   every x86_64 target. Two lanes are a 128-bit vector; AVX does not make the pair wider. When a
+//!   build also enables AVX, LLVM encodes these SSE2 intrinsics with the VEX prefix (`vmulpd` /
+//!   `vaddpd`), still two lanes and still not fused.
 //!
 //! Any other target keeps two scalar operations, which is what the desktop kernels did before.
 #![allow(clippy::should_implement_trait)]
@@ -68,6 +70,7 @@ mod imp {
 }
 
 /// AArch64 Advanced SIMD. `f64` vectors are part of baseline NEON, not an optional extension.
+/// The value itself stays two `f64`s so the effect object keeps its align-8 layout.
 #[cfg(all(target_arch = "aarch64", target_feature = "neon"))]
 mod imp {
     use core::arch::aarch64::{
@@ -76,45 +79,54 @@ mod imp {
     };
 
     #[derive(Clone, Copy)]
-    #[repr(transparent)]
-    pub struct F2(float64x2_t);
+    pub struct F2([f64; 2]);
+
+    const _: () = assert!(core::mem::align_of::<F2>() == core::mem::align_of::<f64>());
+    const _: () = assert!(core::mem::size_of::<F2>() == 16);
 
     impl F2 {
         #[inline(always)]
+        fn load(self) -> float64x2_t {
+            let [a, b] = self.0;
+            // SAFETY: baseline `neon`. Lane 0 is `a`, lane 1 is `b`. The insert copies bits.
+            unsafe { vsetq_lane_f64::<1>(b, vdupq_n_f64(a)) }
+        }
+        #[inline(always)]
+        fn store(v: float64x2_t) -> Self {
+            // SAFETY: baseline `neon`. Extracts lane bits, no rounding.
+            unsafe { Self([vgetq_lane_f64::<0>(v), vgetq_lane_f64::<1>(v)]) }
+        }
+        #[inline(always)]
         pub fn new(a: f64, b: f64) -> Self {
-            // SAFETY: this module is compiled only with baseline `neon`. Lane 0 is `a`, lane 1 is
-            // `b`, matching [`Self::lanes`] and the scalar `[a, b]`. `vdup` / `vset` copy bits.
-            unsafe { Self(vsetq_lane_f64::<1>(b, vdupq_n_f64(a))) }
+            Self([a, b])
         }
         #[inline(always)]
         pub fn splat(x: f64) -> Self {
-            // SAFETY: baseline `neon`, as in [`Self::new`].
-            unsafe { Self(vdupq_n_f64(x)) }
+            Self([x, x])
         }
         #[inline(always)]
         pub fn lanes(self) -> [f64; 2] {
-            // SAFETY: baseline `neon`. Extracts the bits of lane 0 then lane 1, no rounding.
-            unsafe { [vgetq_lane_f64::<0>(self.0), vgetq_lane_f64::<1>(self.0)] }
+            self.0
         }
         #[inline(always)]
         pub fn add(self, o: Self) -> Self {
             // SAFETY: baseline `neon`. `vadd` is IEEE add, one rounding, not a fused multiply-add.
-            unsafe { Self(vaddq_f64(self.0, o.0)) }
+            unsafe { Self::store(vaddq_f64(self.load(), o.load())) }
         }
         #[inline(always)]
         pub fn sub(self, o: Self) -> Self {
             // SAFETY: baseline `neon`. `vsub` is IEEE sub, one rounding.
-            unsafe { Self(vsubq_f64(self.0, o.0)) }
+            unsafe { Self::store(vsubq_f64(self.load(), o.load())) }
         }
         #[inline(always)]
         pub fn mul(self, o: Self) -> Self {
             // SAFETY: baseline `neon`. `vmul` is IEEE mul, one rounding. Not `vmla` / `vfma`.
-            unsafe { Self(vmulq_f64(self.0, o.0)) }
+            unsafe { Self::store(vmulq_f64(self.load(), o.load())) }
         }
         #[inline(always)]
         pub fn div(self, o: Self) -> Self {
             // SAFETY: baseline `neon`. `vdiv` is IEEE div, one rounding.
-            unsafe { Self(vdivq_f64(self.0, o.0)) }
+            unsafe { Self::store(vdivq_f64(self.load(), o.load())) }
         }
         /// Each lane, or +0.0 where `|lane| < limit` (the kernels' denormal flush).
         #[inline(always)]
@@ -123,64 +135,73 @@ mod imp {
             // comparison), `vclt` is a strict IEEE `<` (false on NaN, false when equal), and
             // `vbsl` is bitwise: the original lane where the compare is false, else +0.0.
             unsafe {
-                let v = self.0;
+                let v = self.load();
                 let mask = vcltq_f64(vabsq_f64(v), vdupq_n_f64(limit));
-                Self(vbslq_f64(mask, vdupq_n_f64(0.0), v))
+                Self::store(vbslq_f64(mask, vdupq_n_f64(0.0), v))
             }
         }
     }
 }
 
-/// x86_64 SSE2. `__m128d` is exactly two `f64` lanes and needs no feature past the architecture.
+/// x86_64 SSE2. The value stays two `f64`s; `__m128d` is only the register the operation uses.
 #[cfg(all(target_arch = "x86_64", target_feature = "sse2"))]
 mod imp {
     use core::arch::x86_64::{
-        __m128d, _mm_add_pd, _mm_andnot_pd, _mm_cmplt_pd, _mm_cvtsd_f64, _mm_div_pd, _mm_mul_pd, _mm_set_pd,
-        _mm_set1_pd, _mm_sub_pd, _mm_unpackhi_pd,
+        __m128d, _mm_add_pd, _mm_andnot_pd, _mm_cmplt_pd, _mm_div_pd, _mm_loadu_pd, _mm_mul_pd, _mm_set1_pd,
+        _mm_storeu_pd, _mm_sub_pd,
     };
 
     #[derive(Clone, Copy)]
-    #[repr(transparent)]
-    pub struct F2(__m128d);
+    pub struct F2([f64; 2]);
+
+    const _: () = assert!(core::mem::align_of::<F2>() == core::mem::align_of::<f64>());
+    const _: () = assert!(core::mem::size_of::<F2>() == 16);
 
     impl F2 {
         #[inline(always)]
+        fn load(self) -> __m128d {
+            // SAFETY: baseline `sse2`. `movupd` loads both lanes from an align-8 pair. Lane 0 is
+            // the first `f64`. The move copies bits.
+            unsafe { _mm_loadu_pd(self.0.as_ptr()) }
+        }
+        #[inline(always)]
+        fn store(v: __m128d) -> Self {
+            let mut lanes = [0.0; 2];
+            // SAFETY: baseline `sse2`. `movupd` writes both lanes back, no rounding.
+            unsafe { _mm_storeu_pd(lanes.as_mut_ptr(), v) };
+            Self(lanes)
+        }
+        #[inline(always)]
         pub fn new(a: f64, b: f64) -> Self {
-            // SAFETY: this module is compiled only with baseline `sse2`. `_mm_set_pd(high, low)`
-            // puts `a` in lane 0 and `b` in lane 1, matching [`Self::lanes`] and the scalar `[a, b]`.
-            // The move copies bits; it does not round.
-            unsafe { Self(_mm_set_pd(b, a)) }
+            Self([a, b])
         }
         #[inline(always)]
         pub fn splat(x: f64) -> Self {
-            // SAFETY: baseline `sse2`, as in [`Self::new`].
-            unsafe { Self(_mm_set1_pd(x)) }
+            Self([x, x])
         }
         #[inline(always)]
         pub fn lanes(self) -> [f64; 2] {
-            // SAFETY: baseline `sse2`. Lane 0 is the low element; `unpackhi` moves lane 1 there.
-            // Both extracts copy bits.
-            unsafe { [_mm_cvtsd_f64(self.0), _mm_cvtsd_f64(_mm_unpackhi_pd(self.0, self.0))] }
+            self.0
         }
         #[inline(always)]
         pub fn add(self, o: Self) -> Self {
             // SAFETY: baseline `sse2`. `addpd` is IEEE add, one rounding, not `fmadd`.
-            unsafe { Self(_mm_add_pd(self.0, o.0)) }
+            unsafe { Self::store(_mm_add_pd(self.load(), o.load())) }
         }
         #[inline(always)]
         pub fn sub(self, o: Self) -> Self {
             // SAFETY: baseline `sse2`. `subpd` is IEEE sub, one rounding.
-            unsafe { Self(_mm_sub_pd(self.0, o.0)) }
+            unsafe { Self::store(_mm_sub_pd(self.load(), o.load())) }
         }
         #[inline(always)]
         pub fn mul(self, o: Self) -> Self {
             // SAFETY: baseline `sse2`. `mulpd` is IEEE mul, one rounding. Not `fmadd`.
-            unsafe { Self(_mm_mul_pd(self.0, o.0)) }
+            unsafe { Self::store(_mm_mul_pd(self.load(), o.load())) }
         }
         #[inline(always)]
         pub fn div(self, o: Self) -> Self {
             // SAFETY: baseline `sse2`. `divpd` is IEEE div, one rounding.
-            unsafe { Self(_mm_div_pd(self.0, o.0)) }
+            unsafe { Self::store(_mm_div_pd(self.load(), o.load())) }
         }
         /// Each lane, or +0.0 where `|lane| < limit` (the kernels' denormal flush).
         #[inline(always)]
@@ -190,9 +211,10 @@ mod imp {
             // kept intact). `cmplt` is a strict IEEE `<`. `andnot(mask, v)` is `v` where the
             // compare is false and +0.0 where it is true.
             unsafe {
-                let abs = _mm_andnot_pd(_mm_set1_pd(-0.0), self.0);
+                let v = self.load();
+                let abs = _mm_andnot_pd(_mm_set1_pd(-0.0), v);
                 let mask = _mm_cmplt_pd(abs, _mm_set1_pd(limit));
-                Self(_mm_andnot_pd(mask, self.0))
+                Self::store(_mm_andnot_pd(mask, v))
             }
         }
     }
