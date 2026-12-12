@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { PassThrough, Writable } from 'node:stream'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { encodeSnapshotFrame, writeSnapshotEnvelope, type SnapshotFrame } from './snapshotFrame'
 
 vi.mock('node:child_process', () => ({ spawn: vi.fn() }))
 const { spawn } = await import('node:child_process')
@@ -12,9 +13,16 @@ const { NativeAudioService } = await import('./native-audio')
 type Request = { id: number; method: string; params: Record<string, unknown>; binary?: Buffer }
 type Handler = (params: Record<string, unknown>) => unknown | Promise<unknown>
 
+const BINARY = Symbol('garakBinaryFrame')
+function binaryFrame(bytes: Uint8Array, split = false) { return { [BINARY]: bytes, split } }
+function isBinary(value: unknown): value is { [BINARY]: Uint8Array; split: boolean } {
+  return !!value && typeof value === 'object' && BINARY in value
+}
+
 /** A stand-in host process: JSON lines in, JSON lines out, as the native protocol. */
 function fakeHost(handlers: Record<string, Handler>) {
   const requests: Request[] = []
+  const lines: string[] = []
   const child = Object.assign(new EventEmitter(), { stdout: new PassThrough(), stderr: new PassThrough(), killed: false, kill: () => { child.killed = true; child.emit('exit', null, 'SIGTERM') } })
   let buffered = Buffer.alloc(0), frame: Buffer | undefined
   const stdin = new Writable({
@@ -30,12 +38,18 @@ function fakeHost(handlers: Record<string, Handler>) {
           continue
         }
         const request = JSON.parse(line) as Request; buffered = buffered.subarray(newline + 1)
+        lines.push(line)
         if (frame) { request.binary = frame; frame = undefined }
         requests.push(request)
         void (async () => {
           try {
             const handler = handlers[request.method] ?? (request.method === 'hello' ? () => ({ protocol: 1 }) : () => ({}))
-            child.stdout.write(JSON.stringify({ id: request.id, ok: true, result: await handler(request.params) }) + '\n')
+            const produced = await handler(request.params)
+            if (isBinary(produced)) {
+              const packet = Buffer.from(writeSnapshotEnvelope(request.id, produced[BINARY]))
+              if (produced.split) { child.stdout.write(packet.subarray(0, 13)); child.stdout.write(packet.subarray(13)) }
+              else child.stdout.write(packet)
+            } else child.stdout.write(JSON.stringify({ id: request.id, ok: true, result: produced }) + '\n')
           } catch (error) { child.stdout.write(JSON.stringify({ id: request.id, ok: false, error: { message: (error as Error).message } }) + '\n') }
         })()
       }
@@ -44,7 +58,7 @@ function fakeHost(handlers: Record<string, Handler>) {
     final(done) { done(); setImmediate(() => child.emit('exit', 0, null)) },
   })
   Object.assign(child, { stdin })
-  return { child, requests, calls: (method: string) => requests.filter(request => request.method === method).map(request => request.params) }
+  return { child, requests, lines, calls: (method: string) => requests.filter(request => request.method === method).map(request => request.params) }
 }
 
 const wav = (frames: number) => { const data = Buffer.alloc(44 + frames * 4); data.write('RIFF', 0, 'ascii'); return data }
@@ -59,12 +73,12 @@ afterEach(async () => {
   vi.mocked(spawn).mockReset()
 })
 
-async function service(handlers: Record<string, Handler>, allowInput = vi.fn(async () => true)) {
+async function service(handlers: Record<string, Handler>, allowInput = vi.fn(async () => true), onState: (event: Record<string, unknown>) => void = () => undefined) {
   const executable = join(directory, 'garak-audio-host.exe')
   await writeFile(executable, '')
   const host = fakeHost(handlers)
   vi.mocked(spawn).mockReturnValue(host.child as never)
-  const value = new NativeAudioService({ executable, profileDirectory: directory, onState: () => undefined, selectPlugin: async () => null, allowInput })
+  const value = new NativeAudioService({ executable, profileDirectory: directory, onState, selectPlugin: async () => null, allowInput })
   services.push(value)
   return { service: value, host, allowInput }
 }
@@ -167,6 +181,54 @@ describe('incremental project sync', () => {
     const { service: audio } = await service({})
     await expect(audio.request('transport.play', { binary: new Uint8Array(4) })).rejects.toThrow(/binary/)
     await expect(audio.request('project.patch', { tracks: [], binary: [1, 2, 3] })).rejects.toThrow(/binary/)
+  })
+})
+
+const played = (): SnapshotFrame => ({
+  hasEngine: true, ready: true, playing: true, sampleRate: 48000, frame: 960, masterLevel: 0.25,
+  levels: [{ id: 'drums', peak: 0.5 }],
+  dynamics: [{ id: 'comp', input: 0.25, gain: 0.5 }],
+  midi: [{ source: 'keys', status: 0x90, data1: 60, data2: 100, frame: 900 }],
+  tracksMissingInput: [],
+})
+
+describe('binary engine.snapshot', () => {
+  it('decodes a split snapshot frame into the state object and keeps the poll request on one JSON line', async () => {
+    const states: Record<string, unknown>[] = []
+    const { service: audio, host } = await service({ 'engine.snapshot': () => binaryFrame(encodeSnapshotFrame(played()), true) }, undefined, event => { if (event.levels) states.push(event) })
+    await audio.request('engine.capabilities')
+    await vi.waitFor(() => expect(states.length).toBeGreaterThan(0))
+    expect(states[0]).toMatchObject({
+      type: 'state', playing: true, frame: 960, sampleRate: 48000, masterLevel: 0.25,
+      levels: { drums: 0.5 }, dynamics: { comp: { input: 0.25, gain: 0.5 } },
+      midi: [{ source: 'keys', data: [0x90, 60, 100], frame: 900 }], tracksMissingInput: [],
+    })
+    const line = host.lines.find(item => item.includes('"engine.snapshot"'))
+    expect(line).toBe(`{"id":${JSON.parse(line!).id},"method":"engine.snapshot","params":{}}`)
+  })
+
+  it('still accepts a JSON snapshot from a test host', async () => {
+    const states: Record<string, unknown>[] = []
+    const { service: audio } = await service({ 'engine.snapshot': () => ({ playing: false, frame: 3, levels: { a: 1 } }) }, undefined, event => { if (event.levels) states.push(event) })
+    await audio.request('engine.capabilities')
+    await vi.waitFor(() => expect(states[0]).toMatchObject({ type: 'state', frame: 3, levels: { a: 1 } }))
+  })
+
+  it('rejects a corrupt frame without dropping the host, and drops the host when the envelope length is illegal', async () => {
+    const errors: string[] = []
+    const corrupt = await service({ 'engine.snapshot': () => binaryFrame(new Uint8Array(120)) }, undefined, event => { if (event.type === 'error') errors.push(String(event.error)) })
+    await corrupt.service.request('engine.capabilities')
+    await vi.waitFor(() => expect(errors.some(message => message.includes('스냅샷'))).toBe(true))
+    expect(corrupt.host.child.killed).toBe(false)
+
+    const bad = Buffer.alloc(13)
+    bad[0] = 0x1e
+    bad.writeUInt32LE(0xffffffff, 9)
+    const killed = await service({
+      'engine.snapshot': () => { killed.host.child.stdout.write(bad); return { ignored: true } },
+    })
+    await killed.service.request('engine.capabilities').catch(() => undefined)
+    await vi.waitFor(() => expect(killed.host.child.killed).toBe(true))
   })
 })
 

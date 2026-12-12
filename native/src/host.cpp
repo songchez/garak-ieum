@@ -1,4 +1,5 @@
 #include "protocol.hpp"
+#include "snapshot_frame.hpp"
 #include "midi_input.hpp"
 #include "midi_routing.hpp"
 #include "garak/device.hpp"
@@ -164,10 +165,48 @@ Json errorDetailsJson(const DeviceErrorDetails& d) {
 // exercise probing, buffer snapping, channel lists and suspend/resume.
 constexpr BufferCaps testBufferCaps{16,4096,128,16};
 Json descriptorJson(const PluginDescriptor& p) { return {{"classId",p.classId},{"name",p.name},{"vendor",p.vendor},{"version",p.version},{"category",p.category},{"isInstrument",p.isInstrument}}; }
+float finite32(float value) { return std::isfinite(value) ? value : 0.f; }
+const char* renderAheadName(snapshot_frame::RenderAhead mode) {
+  return mode==snapshot_frame::RenderAhead::High ? "high" : mode==snapshot_frame::RenderAhead::Normal ? "normal" : "off";
+}
+// Transport replies still return this JSON object. The 40 ms poll encodes the same fields as a frame.
+Json snapshotJson(const snapshot_frame::Snapshot& s) {
+  const auto number=[](float value){ return Json(finite32(value)); };
+  Json levels=Json::object();
+  for (const auto& level : s.levels) levels[level.id]=number(level.peak);
+  Json result={{"type","state"},{"ready",s.ready},{"playing",s.playing},{"frame",s.frame},{"sampleRate",s.sampleRate},{"masterLevel",number(s.masterLevel)},{"levels",std::move(levels)},{"testClock",s.testClock},
+    {"processingThreads",s.processingAuto?Json("auto"):Json(s.processingThreads)},{"renderAhead",renderAheadName(s.renderAhead)}};
+  if (s.hasDevice) {
+    const auto& d=s.device;
+    result["device"]={{"configured",d.configured},{"running",d.running},{"backend",d.backend},{"inputDeviceId",d.inputDeviceId},{"outputDeviceId",d.outputDeviceId},
+      {"inputName",d.name},{"outputName",d.name},{"sampleRate",d.sampleRate},{"bufferFrames",d.bufferFrames},{"inputChannels",d.inputChannels},{"outputChannels",d.outputChannels},
+      {"inputChannelOffset",d.inputChannelOffset},{"outputChannelOffset",d.outputChannelOffset},
+      {"inputDeviceSampleRate",d.inputDeviceSampleRate},{"outputDeviceSampleRate",d.outputDeviceSampleRate},
+      {"inputLatencyFrames",d.inputLatencyFrames?Json(*d.inputLatencyFrames):Json(nullptr)},{"outputLatencyFrames",d.outputLatencyFrames?Json(*d.outputLatencyFrames):Json(nullptr)},
+      {"underruns",d.underruns},{"needsReconfigure",d.needsReconfigure},{"resampling",d.resampling},{"error",d.error},
+      {"errorCode",d.errorCode.empty()?Json(nullptr):Json(d.errorCode)},{"inputChannelList",d.inputChannelList},{"inputNames",d.inputNames},{"outputNames",d.outputNames},
+      {"bufferAdjusted",d.bufferAdjusted},{"recovering",d.recovering},{"recoveries",d.recoveries},{"suspended",d.suspended},
+      {"clockSource",d.clockSource?Json(*d.clockSource):Json(nullptr)},{"directMonitoring",d.directMonitoring},
+      {"testClock",d.testClock},{"overloads",d.overloads},{"lastCallbackLoad",number(d.lastCallbackLoad)}};
+  }
+  if (s.error) result["error"]=*s.error;
+  if (s.hasEngine) {
+    Json dynamics=Json::object();
+    for (const auto& item : s.dynamics) dynamics[item.id]={{"input",number(item.input)},{"gain",number(item.gain)}};
+    result.update({{"revision",s.revision},{"recording",s.recording},{"recordingStartFrame",s.recordingStartFrame},{"recordedFrames",s.recordedFrames},
+      {"recordingDroppedFrames",s.recordingDroppedFrames},{"latencyFrames",s.latencyFrames},{"commandOverflows",s.commandOverflows},{"voiceOverflows",s.voiceOverflows},{"invalidSamples",s.invalidSamples},
+      {"workerThreads",s.workerThreads},{"renderAheadTracks",s.renderAheadTracks},{"renderAheadResyncs",s.renderAheadResyncs},{"rustEngine",s.rustEngine}});
+    result["dynamics"]=std::move(dynamics);
+    result["tracksMissingInput"]=s.tracksMissingInput;
+  }
+  return result;
+}
 
 class Host {
  public:
   explicit Host(bool testClock):test_(testClock) {}
+  // The protocol loop lives outside this class. Only the 40 ms poll reads a frame directly.
+  std::vector<std::uint8_t> pollSnapshot() { return snapshotFrame(); }
   ~Host() { close(); }
   void service() {
     if (test_ && configured_ && engine_ && testState_.running) {
@@ -213,7 +252,6 @@ class Host {
       {"vintage",{{"protocolVersion",1},{"available",true},{"instruments",Json::array({"okgu-ep","hanbam-106","ember-rb706"})}}},
       // Every graph renders in the unified Rust engine since 0.3.3 (docs/RUST_ENGINE.md 10); kept for diagnostics.
       {"rustEngine",{{"available",true},{"requested",true}}}};
-    if (method=="engine.snapshot") { auto result=snapshot(); drainMidi(result); return result; }
     if (method.rfind("midi.",0)==0) return midiRequest(method,a);
     if (method=="devices.list") {
       Json result=Json::array();
@@ -541,8 +579,8 @@ class Host {
     return result;
   }
   // Tracks whose explicit input names a channel the open device does not deliver.
-  Json tracksMissingInput(const DeviceState& device) const {
-    Json missing=Json::array();
+  std::vector<std::string> tracksMissingInput(const DeviceState& device) const {
+    std::vector<std::string> missing;
     if(!device.configured || !device.inputChannels) return missing;
     std::vector<std::uint8_t> layout; for(const auto c:inputLayoutOf(device)) layout.push_back(std::uint8_t(c));
     for(const auto& t:project_.tracks)
@@ -796,31 +834,61 @@ class Host {
       {"rustEngine",offline.snapshot().rustEngine}};
   }
   Json snapshot() const {
-    Json result={{"type","state"},{"ready",false},{"playing",false},{"frame",0},{"sampleRate",48000},{"masterLevel",0},{"levels",Json::object()},{"testClock",test_}};
-    const auto device=currentDevice(); if(device.configured) { result["device"]=deviceJson(device); result["device"]["testClock"]=test_;
-      // Callback deadlines this host measured, plus driver-reported overload/xrun events.
-      result["device"]["overloads"]=load_.overloads()+device.discontinuities; result["device"]["lastCallbackLoad"]=load_.lastLoad(); }
-    if(!device.error.empty()) result["error"]=device.error;
-    // Settings as requested; workerThreads/renderAheadTracks below are what runs.
-    result["processingThreads"]=processingThreads_?Json(*processingThreads_):Json("auto");
-    result["renderAhead"]=renderAhead_==RenderAhead::High?"high":renderAhead_==RenderAhead::Normal?"normal":"off";
-    if(engine_) {
-      const auto s=engine_->snapshot();
-      result.update({{"revision",s.revision},{"ready",configured_&&s.ready&&device.running},{"playing",s.playing&&device.running},{"frame",s.frame},{"sampleRate",s.sampleRate},{"masterLevel",s.masterPeak},
-        {"recording",s.recording},{"recordingStartFrame",s.recordingStartFrame},{"recordedFrames",s.recordedFrames},{"recordingDroppedFrames",s.recordingDroppedFrames},{"latencyFrames",s.latencyFrames},{"commandOverflows",s.commandOverflows},{"voiceOverflows",s.voiceOverflows},{"invalidSamples",s.invalidSamples},
-        {"workerThreads",s.workerThreads},{"renderAheadTracks",s.renderAheadTracks},{"renderAheadResyncs",s.renderAheadResyncs},
-        // Whether the Rust render engine has rendered the graph (docs/RUST_ENGINE.md 10; diagnostics).
-        {"rustEngine",s.rustEngine}});
-      for(std::size_t i=0;i<std::min(project_.tracks.size(),std::size_t(s.trackCount));++i) result["levels"][project_.tracks[i].id]=s.trackPeaks[i];
-      // Per-insert dynamics meters for the compressor/limiter/gate views, keyed by device id.
-      result["dynamics"]=Json::object();
-      for(std::uint32_t i=0;i<s.dynamicsCount;++i){const auto&d=s.dynamics[i];
-        if(d.track<project_.tracks.size()&&d.insert<project_.tracks[d.track].inserts.size()) result["dynamics"][project_.tracks[d.track].inserts[d.insert].id]={{"input",d.input},{"gain",d.gain}};}
-      result["tracksMissingInput"]=tracksMissingInput(device);
-      if(recordingError_) result["error"]="녹음 데이터가 손실되었습니다. 녹음을 중지하고 복구 파일을 확인해주세요.";
+    snapshot_frame::Snapshot collected;
+    collectSnapshot(collected);
+    return snapshotJson(collected);
+  }
+  // 40 ms poll. No JSON document: the desktop decodes this frame back into snapshotJson's object.
+  std::vector<std::uint8_t> snapshotFrame() {
+    snapshot_frame::Snapshot collected;
+    collectSnapshot(collected);
+    drainMidi(collected);
+    return snapshot_frame::encode(collected);
+  }
+  void collectSnapshot(snapshot_frame::Snapshot& out) const {
+    const auto device=currentDevice();
+    out.testClock=test_;
+    out.sampleRate=48000;
+    out.processingAuto=!processingThreads_.has_value();
+    out.processingThreads=processingThreads_.value_or(0);
+    out.renderAhead=renderAhead_==RenderAhead::High?snapshot_frame::RenderAhead::High:renderAhead_==RenderAhead::Normal?snapshot_frame::RenderAhead::Normal:snapshot_frame::RenderAhead::Off;
+    if(device.configured) {
+      out.hasDevice=true;
+      auto& d=out.device;
+      d.configured=device.configured; d.running=device.running; d.needsReconfigure=device.needsReconfigure; d.resampling=device.resampling;
+      d.bufferAdjusted=device.bufferAdjusted; d.recovering=device.recovering; d.suspended=device.suspended; d.directMonitoring=device.directMonitoring;
+      d.testClock=test_;
+      d.backend=device.backend; d.inputDeviceId=device.inputDeviceId; d.outputDeviceId=device.outputDeviceId; d.name=device.name; d.error=device.error; d.errorCode=device.errorCode;
+      d.sampleRate=device.sampleRate; d.bufferFrames=device.bufferFrames; d.inputChannels=device.inputChannels; d.outputChannels=device.outputChannels;
+      d.inputChannelOffset=device.inputChannelOffset; d.outputChannelOffset=device.outputChannelOffset;
+      d.inputDeviceSampleRate=device.inputDeviceSampleRate; d.outputDeviceSampleRate=device.outputDeviceSampleRate;
+      d.inputLatencyFrames=device.inputLatencyFrames; d.outputLatencyFrames=device.outputLatencyFrames;
+      d.underruns=device.discontinuities; d.overloads=load_.overloads()+device.discontinuities; d.lastCallbackLoad=finite32(load_.lastLoad()); d.recoveries=device.recoveries;
+      d.clockSource=device.clockSource; d.inputChannelList=device.inputChannelList; d.inputNames=device.inputNames; d.outputNames=device.outputNames;
     }
-    if(!pluginError_.empty()) result["error"]=pluginError_;
-    return result;
+    if(!device.error.empty()) out.error=device.error;
+    if(engine_) {
+      out.hasEngine=true;
+      const auto s=engine_->snapshot();
+      out.revision=s.revision; out.ready=configured_&&s.ready&&device.running; out.playing=s.playing&&device.running; out.frame=s.frame; out.sampleRate=s.sampleRate; out.masterLevel=finite32(s.masterPeak);
+      out.recording=s.recording; out.recordingStartFrame=s.recordingStartFrame; out.recordedFrames=s.recordedFrames; out.recordingDroppedFrames=s.recordingDroppedFrames;
+      out.latencyFrames=s.latencyFrames; out.commandOverflows=s.commandOverflows; out.voiceOverflows=s.voiceOverflows; out.invalidSamples=s.invalidSamples;
+      out.workerThreads=s.workerThreads; out.renderAheadTracks=s.renderAheadTracks; out.renderAheadResyncs=s.renderAheadResyncs;
+      // Whether the Rust render engine has rendered the graph (docs/RUST_ENGINE.md 10; diagnostics).
+      out.rustEngine=s.rustEngine;
+      const auto tracks=std::min(project_.tracks.size(),std::size_t(std::min<std::uint32_t>(s.trackCount,256)));
+      out.levels.reserve(tracks);
+      for(std::size_t i=0;i<tracks;++i) out.levels.push_back({project_.tracks[i].id,finite32(s.trackPeaks[i])});
+      // Per-insert dynamics meters for the compressor/limiter/gate views, keyed by device id.
+      for(std::uint32_t i=0;i<s.dynamicsCount;++i) {
+        const auto& reading=s.dynamics[i];
+        if(reading.track<project_.tracks.size()&&reading.insert<project_.tracks[reading.track].inserts.size())
+          out.dynamics.push_back({project_.tracks[reading.track].inserts[reading.insert].id,finite32(reading.input),finite32(reading.gain)});
+      }
+      out.tracksMissingInput=tracksMissingInput(device);
+      if(recordingError_) out.error="녹음 데이터가 손실되었습니다. 녹음을 중지하고 복구 파일을 확인해주세요.";
+    }
+    if(!pluginError_.empty()) out.error=pluginError_;
   }
   void closeDevice() {
     if(!test_) device_.close(); configured_=false; testState_={};
@@ -968,13 +1036,12 @@ class Host {
     }
   }
   /** engine.snapshot: observed MIDI since the last poll (raw input when no callback runs). */
-  void drainMidi(Json& result) {
-    Json list=Json::array(); midi::ObservedMidi seen; std::size_t taken=0;
+  void drainMidi(snapshot_frame::Snapshot& result) {
+    midi::ObservedMidi seen; std::size_t taken=0;
     const auto name=[this](std::uint16_t source){return source<midiSources_.size()?midiSources_[source]:std::string("unknown");};
-    while(taken<512 && midiObserved_.pop(seen)) { list.push_back({{"source",name(seen.source)},{"data",{seen.status,seen.data1,seen.data2}},{"frame",seen.playing?Json(seen.frame):Json(nullptr)}}); ++taken; }
-    if(!callbackRunning()) { midi::RawMidi raw; while(taken<512 && midiQueue_.pop(raw)) { list.push_back({{"source",name(raw.source)},{"data",{raw.status,raw.data1,raw.data2}},{"frame",nullptr}}); ++taken; } }
-    result["midi"]=std::move(list);
-    if(const auto dropped=midiObserved_.takeDropped()) result["midiDropped"]=dropped;
+    while(taken<512 && midiObserved_.pop(seen)) { result.midi.push_back({name(seen.source),seen.status,seen.data1,seen.data2,seen.playing,seen.playing?seen.frame:0}); ++taken; }
+    if(!callbackRunning()) { midi::RawMidi raw; while(taken<512 && midiQueue_.pop(raw)) { result.midi.push_back({name(raw.source),raw.status,raw.data1,raw.data2,false,0}); ++taken; } }
+    if(const auto dropped=midiObserved_.takeDropped()) result.midiDropped=dropped;
   }
   void applyMetronome() {
     if(!engine_) return;
@@ -1084,6 +1151,17 @@ FILE* protocolOutput() {
 #endif
 }
 void emit(FILE* output,const Json& value) { const auto line=value.dump()+"\n"; if(std::fwrite(line.data(),1,line.size(),output)!=line.size() || std::fflush(output)!=0) throw std::runtime_error("Control pipe closed"); }
+// Snapshot poll reply: 0x1E, int64 id, uint32 length, then the frame. JSON replies still start with '{'.
+void emitSnapshot(FILE* output,std::int64_t id,const std::vector<std::uint8_t>& frame) {
+  if(id<0 || frame.size()<snapshot_frame::headerBytes || frame.size()>snapshot_frame::maxFrameBytes) throw std::runtime_error("Invalid snapshot frame");
+  std::uint8_t header[snapshot_frame::responseHeaderBytes];
+  header[0]=snapshot_frame::responseMark;
+  const auto ident=static_cast<std::uint64_t>(id);
+  for(int i=0;i<8;++i) header[1+i]=static_cast<std::uint8_t>(ident>>(8*i));
+  const auto size=static_cast<std::uint32_t>(frame.size());
+  for(int i=0;i<4;++i) header[9+i]=static_cast<std::uint8_t>(size>>(8*i));
+  if(std::fwrite(header,1,sizeof header,output)!=sizeof header || std::fwrite(frame.data(),1,frame.size(),output)!=frame.size() || std::fflush(output)!=0) throw std::runtime_error("Control pipe closed");
+}
 int run(const std::vector<std::string>& args) {
   static_assert(std::endian::native==std::endian::little,"PCM protocol requires little endian");
 #if !defined(_WIN32)
@@ -1105,8 +1183,11 @@ int run(const std::vector<std::string>& args) {
       if(line.empty()) continue;
       Json id=nullptr;
       try {
+        // The desktop poll is exactly `{"id":N,"method":"engine.snapshot","params":{}}`. Skip the JSON parser on that line.
+        if(blob.empty()) if(const auto snapId=snapshot_frame::snapshotPollId(line)) { id=*snapId; emitSnapshot(output,*snapId,host.pollSnapshot()); continue; }
         const auto received=Clock::now();
         const auto request=Json::parse(line); id=request.at("id"); if(!id.is_number_unsigned()&&!id.is_number_integer()) throw std::runtime_error("Invalid request ID"); const auto method=string(request,"method",128); static const Json noParams=Json::object(); const Json& params=request.contains("params")?request.at("params"):noParams; if(!params.is_object()) throw std::runtime_error("Invalid params");
+        if(method=="engine.snapshot") { if(!blob.empty()) throw std::runtime_error("engine.snapshot does not take a binary frame"); emitSnapshot(output,id.get<std::int64_t>(),host.pollSnapshot()); continue; }
         auto result=host.request(method,params,blob);
         // Project updates report their whole host-side cost: JSON parse, binary decode, merge and engine update.
         if(result.is_object()&&result.contains("updateMicros"))result["hostMicros"]=std::chrono::duration_cast<std::chrono::microseconds>(Clock::now()-received).count();

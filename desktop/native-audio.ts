@@ -3,6 +3,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import { mkdir, mkdtemp, readFile, realpath, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { dirname, extname, join, resolve, sep } from 'node:path'
 import { readPcmTransfer } from './pcmTransfer.js'
+import { decodeSnapshotFrame, peekSnapshotResponse, SNAPSHOT_RESPONSE_MARK } from './snapshotFrame.js'
 
 type Json = Record<string, unknown>
 type Pending = { resolve(value: unknown): void; reject(error: Error): void; timer: NodeJS.Timeout }
@@ -73,7 +74,7 @@ export class NativeAudioService {
   private pending = new Map<number, Pending>()
   private sequence = 0
   private generation = 0
-  private output = ''
+  private output: Buffer = Buffer.alloc(0)
   private diagnostics = ''
   private poll: NodeJS.Timeout | null = null
   private polling = false
@@ -110,9 +111,10 @@ export class NativeAudioService {
       const child = spawn(this.options.executable, ['--protocol', ...(this.options.testClock ? ['--test-clock'] : [])], { stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true, cwd: dirname(this.options.executable) })
       this.child = child
       this.generation++
-      this.output = ''; this.diagnostics = ''
-      child.stdout.setEncoding('utf8'); child.stderr.setEncoding('utf8')
-      child.stdout.on('data', (chunk: string) => { if (this.child === child) this.consume(chunk) })
+      this.output = Buffer.alloc(0); this.diagnostics = ''
+      // stdout carries JSON lines and the binary snapshot envelope, so it stays a byte stream.
+      child.stderr.setEncoding('utf8')
+      child.stdout.on('data', (chunk: Buffer | string) => { if (this.child === child) this.consume(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)) })
       child.stderr.on('data', (chunk: string) => { if (this.child === child) this.diagnostics = (this.diagnostics + chunk).slice(-8192) })
       child.stdin.on('error', error => { this.failed(child, error); child.kill() })
       child.on('error', error => this.failed(child, error))
@@ -127,6 +129,7 @@ export class NativeAudioService {
       this.poll = setInterval(() => {
         // Offline rendering can occupy the control thread for several minutes.
         // A short status timeout must not abort that acknowledged operation.
+        // The reply is a little-endian frame (snapshotFrame.ts), not a JSON document.
         if (this.polling || this.pending.size || !this.child || this.disposed) return
         this.polling = true
         void this.send('engine.snapshot', {}, 5000).then(value => {
@@ -154,27 +157,60 @@ export class NativeAudioService {
     this.activeTakes = null
   }
 
-  private consume(chunk: string): void {
-    this.output += chunk
-    if (Buffer.byteLength(this.output) > MAX_MESSAGE_BYTES) { this.child?.kill(); return }
-    for (let newline = this.output.indexOf('\n'); newline >= 0; newline = this.output.indexOf('\n')) {
-      const line = this.output.slice(0, newline); this.output = this.output.slice(newline + 1)
-      let message: Json
-      try { message = record(JSON.parse(line), 'response') } catch { this.diagnostics = (this.diagnostics + line).slice(-8192); continue }
-      if (typeof message.id !== 'number') continue
-      const request = this.pending.get(message.id)
-      if (!request) continue
-      this.pending.delete(message.id); clearTimeout(request.timer)
-      if (message.ok === true) request.resolve(message.result)
-      else {
-        const problem = typeof message.error === 'string' ? message.error : (message.error as Json | undefined)?.message
-        const failure: Error & { code?: string; details?: unknown } = new Error(typeof problem === 'string' ? problem : '네이티브 오디오 요청이 실패했습니다.')
-        // Host error codes (DEVICE_IN_USE, ...) travel with the message: `{ error, code, details }`.
-        const code = message.code ?? (message.error as Json | undefined)?.code
-        if (typeof code === 'string' && /^[A-Z_]{1,40}$/.test(code)) failure.code = code
-        if (message.details !== undefined) failure.details = message.details
-        request.reject(failure)
+  private consume(chunk: Buffer): void {
+    // Copy: a later read may reuse the stream buffer while a partial frame is still here.
+    this.output = this.output.length === 0 ? Buffer.from(chunk) : Buffer.concat([this.output, chunk])
+    if (this.output.length > MAX_MESSAGE_BYTES) { this.child?.kill(); return }
+    while (this.output.length > 0) {
+      if (this.output[0] === SNAPSHOT_RESPONSE_MARK) {
+        const peeked = peekSnapshotResponse(this.output)
+        if (peeked.status === 'partial') return
+        if (peeked.status === 'invalid') { this.child?.kill(); return }
+        const frame = Buffer.from(peeked.frame)
+        this.drop(peeked.consumed)
+        this.finishSnapshot(peeked.id, frame)
+        continue
       }
+      const newline = this.output.indexOf(0x0a)
+      if (newline < 0) {
+        if (this.output[0] !== 0x7b) { this.child?.kill(); return }
+        return
+      }
+      const line = this.output.subarray(0, newline).toString('utf8')
+      this.drop(newline + 1)
+      this.finishLine(line)
+    }
+  }
+
+  private drop(count: number): void {
+    this.output = this.output.subarray(count)
+    if (this.output.byteOffset > 65536) this.output = Buffer.from(this.output)
+  }
+
+  private finishSnapshot(id: number, frame: Uint8Array): void {
+    const request = this.pending.get(id)
+    if (!request) return
+    this.pending.delete(id); clearTimeout(request.timer)
+    try { request.resolve(decodeSnapshotFrame(frame)) }
+    catch { request.reject(new Error('스냅샷 프레임이 올바르지 않습니다.')) }
+  }
+
+  private finishLine(line: string): void {
+    let message: Json
+    try { message = record(JSON.parse(line), 'response') } catch { this.diagnostics = (this.diagnostics + line).slice(-8192); return }
+    if (typeof message.id !== 'number') return
+    const request = this.pending.get(message.id)
+    if (!request) return
+    this.pending.delete(message.id); clearTimeout(request.timer)
+    if (message.ok === true) request.resolve(message.result)
+    else {
+      const problem = typeof message.error === 'string' ? message.error : (message.error as Json | undefined)?.message
+      const failure: Error & { code?: string; details?: unknown } = new Error(typeof problem === 'string' ? problem : '네이티브 오디오 요청이 실패했습니다.')
+      // Host error codes (DEVICE_IN_USE, ...) travel with the message: `{ error, code, details }`.
+      const code = message.code ?? (message.error as Json | undefined)?.code
+      if (typeof code === 'string' && /^[A-Z_]{1,40}$/.test(code)) failure.code = code
+      if (message.details !== undefined) failure.details = message.details
+      request.reject(failure)
     }
   }
 
