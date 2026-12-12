@@ -26,6 +26,17 @@ export interface DesktopFolderResult {
   folderName?: string
 }
 
+/** Windows packaged-app update state. Other platforms stay idle and never show it. */
+export type DesktopUpdatePhase = 'idle' | 'available' | 'downloading' | 'downloaded' | 'error'
+
+export interface DesktopUpdateStatus {
+  phase: DesktopUpdatePhase
+  /** A SemVer string from the update feed, or null when the feed did not provide one. */
+  version: string | null
+  /** 0–100 while downloading; null in every other phase. */
+  percent: number | null
+}
+
 export interface DesktopBridge {
   readonly isDesktop: true
   readonly platform: string
@@ -53,4 +64,11 @@ export interface DesktopBridge {
   /** `awaitingUser` stops the main process's "still saving" fallback dialog while the app asks the user a question. */
   onBeforeClose(callback: (control: { awaitingUser(): void }) => Promise<boolean>): () => void
   ready(): void
+  /** Present in the desktop preload. Idle everywhere except a packaged Windows app. */
+  readonly updates?: {
+    subscribe(callback: (status: DesktopUpdateStatus) => void): () => void
+    check(): Promise<DesktopUpdateStatus>
+    /** Asks the user to save, then installs and restarts. Returns false when no update is ready. */
+    quitAndInstall(): Promise<boolean>
+  }
 }

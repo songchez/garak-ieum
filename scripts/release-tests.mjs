@@ -2,11 +2,13 @@
 // Explicitly named *-tests.mjs so Vitest does not collect Node's test runner.
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
+import { createHash } from 'node:crypto'
 import { mkdtemp, mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import test from 'node:test'
-import { fileDigest, parseChecksums, readSourceIdentity, releaseNames, stageReleaseAssets } from './release-artifacts.mjs'
+import { gzipSync } from 'node:zlib'
+import { fileDigest, parseChecksums, parseWindowsUpdateMetadata, readSourceIdentity, releaseNames, stageReleaseAssets } from './release-artifacts.mjs'
 import { prepareRelease, readReleasePlan, readReleaseSettings, releaseDecision, releaseRepository, validateReleaseConfig } from './release-config.mjs'
 import { githubClient, publishRelease } from './release-publish.mjs'
 
@@ -42,17 +44,21 @@ async function artifactsFixture(t) {
     git(repo.root, ['-c', 'core.autocrlf=false', '-c', 'core.eol=lf', 'archive', '--format=zip', compression, `--prefix=Garak-Ieum-Source-${version}/`, `--output=${path.join(directory, names.source)}`, `--add-virtual-file=Garak-Ieum-Source-${version}/SOURCE_VERSION.json:${JSON.stringify(sourceIdentity)}\n`, commit], { env: { ...process.env, TZ: 'UTC', ...environment } })
   }
   await archive(windowsDirectory); await archive(macosDirectory)
-  await writeFile(path.join(windowsDirectory, names.windows), Buffer.from('MZ verified Windows installer fixture'))
+  const installerBytes = Buffer.from('MZ verified Windows installer fixture')
+  await writeFile(path.join(windowsDirectory, names.windows), installerBytes)
+  const installerSha512 = createHash('sha512').update(installerBytes).digest('base64')
+  await writeFile(path.join(windowsDirectory, names.windowsUpdate), `version: ${version}\nfiles:\n  - url: ${names.windows}\n    sha512: ${installerSha512}\n    size: ${installerBytes.length}\npath: ${names.windows}\nsha512: ${installerSha512}\nreleaseDate: '2026-01-01T00:00:00.000Z'\n`)
+  await writeFile(path.join(windowsDirectory, names.windowsBlockmap), gzipSync(Buffer.from('{"version":"2"}\n')))
   await writeFile(path.join(macosDirectory, names.macos), Buffer.from('verified macOS installer fixture'))
   for (const directory of [windowsDirectory, macosDirectory]) {
     await writeFile(path.join(directory, 'SOURCE.txt'), `${version}\n${commit}\n${names.source}\nhttps://github.com/${releaseRepository}\n`)
     await writeFile(path.join(directory, 'LICENSE.txt'), 'License fixture\n')
     await writeFile(path.join(directory, 'THIRD_PARTY_NOTICES.txt'), 'Notices fixture\n')
   }
-  const checksum = async (directory, installer, filename) => writeFile(path.join(directory, filename), (await Promise.all([installer, names.source].map(async name => `${await fileDigest(path.join(directory, name))}  ${name}\n`))).join(''))
+  const checksum = async (directory, hashedNames, filename) => writeFile(path.join(directory, filename), (await Promise.all(hashedNames.map(async name => `${await fileDigest(path.join(directory, name))}  ${name}\n`))).join(''))
   const checksums = async () => {
-    await checksum(windowsDirectory, names.windows, 'SHA256SUMS.txt')
-    await checksum(macosDirectory, names.macos, 'SHA256SUMS-macos-arm64.txt')
+    await checksum(windowsDirectory, [names.windows, names.windowsBlockmap, names.windowsUpdate, names.source], 'SHA256SUMS.txt')
+    await checksum(macosDirectory, [names.macos, names.source], 'SHA256SUMS-macos-arm64.txt')
   }
   await checksums()
   const settings = { version, commit, windowsDirectory, macosDirectory, outputDirectory }
@@ -142,6 +148,21 @@ test('planning binds before/after to full Git history and does not repeat on nor
   await assert.rejects(readReleasePlan({ root: fixture.root, env, event: { ...event, ref: 'refs/heads/other' } }), /exact main push/)
 })
 
+test('windows update metadata names only this installer and rejects remote or traversed files', () => {
+  const installer = 'Garak-Ieum-Setup-1.2.3-x64.exe'
+  const sha512 = 'abc+def/ghi='
+  const valid = `version: 1.2.3\nfiles:\n  - url: ${installer}\n    sha512: ${sha512}\n    size: 35\npath: ${installer}\nsha512: ${sha512}\nreleaseDate: '2026-01-01T00:00:00.000Z'\n`
+  assert.deepEqual(parseWindowsUpdateMetadata(valid, { version: '1.2.3', installer }), { version: '1.2.3', installer, sha512, size: 35 })
+  for (const text of [
+    valid.replace(`url: ${installer}`, "url: 'https://evil.example/setup.exe'"),
+    valid.replaceAll(installer, '../setup.exe'),
+    valid.replace('version: 1.2.3', 'version: 9.9.9'),
+    valid.replace(`path: ${installer}`, 'path: other.exe'),
+    valid.replace('sha512: abc+def/ghi=\n', 'sha512: zzz+def/ghi=\n'),
+    `${valid}!!js/exploit: yes\n`,
+  ]) assert.throws(() => parseWindowsUpdateMetadata(text, { version: '1.2.3', installer }))
+})
+
 test('checksum parser rejects missing, duplicate, traversal and unexpected version entries', () => {
   const hash = 'a'.repeat(64), name = 'installer.exe'
   assert.equal(parseChecksums(`${hash}  ${name}\r\n`, [name]).get(name), hash)
@@ -152,16 +173,18 @@ test('staging accepts two exact builds and normalizes only sidecar line endings'
   const fixture = await artifactsFixture(t)
   await writeFile(path.join(fixture.windowsDirectory, 'LICENSE.txt'), 'License fixture\r\n')
   const assets = await stageReleaseAssets(fixture.settings)
-  assert.equal(assets.length, 9)
+  assert.equal(assets.length, 11)
   assert.ok(assets.some(asset => asset.name === fixture.names.windows))
+  assert.ok(assets.some(asset => asset.name === fixture.names.windowsUpdate))
+  assert.ok(assets.some(asset => asset.name === fixture.names.windowsBlockmap))
   assert.ok(assets.some(asset => asset.name === fixture.names.macos))
-  assert.equal(new Set(assets.map(asset => asset.name)).size, 9)
-  assert.equal((await readFile(path.join(fixture.outputDirectory, 'SHA256SUMS.txt'), 'utf8')).trim().split('\n').length, 8)
+  assert.equal(new Set(assets.map(asset => asset.name)).size, 11)
+  assert.equal((await readFile(path.join(fixture.outputDirectory, 'SHA256SUMS.txt'), 'utf8')).trim().split('\n').length, 10)
   await assert.rejects(stageReleaseAssets(fixture.settings), /must be empty/)
 })
 
 test('staging refuses incomplete files, changed installers and mismatched source commits', async t => {
-  for (const failure of ['missing', 'checksum', 'source', 'identity', 'notices']) await t.test(failure, async child => {
+  for (const failure of ['missing', 'checksum', 'source', 'identity', 'notices', 'metadata', 'blockmap']) await t.test(failure, async child => {
     const fixture = await artifactsFixture(child)
     if (failure === 'missing') await rm(path.join(fixture.macosDirectory, fixture.names.macos))
     if (failure === 'checksum') await writeFile(path.join(fixture.windowsDirectory, fixture.names.windows), 'changed bytes')
@@ -171,6 +194,8 @@ test('staging refuses incomplete files, changed installers and mismatched source
       await fixture.checksums()
     }
     if (failure === 'notices') await writeFile(path.join(fixture.macosDirectory, 'THIRD_PARTY_NOTICES.txt'), 'Different license terms\n')
+    if (failure === 'metadata') await writeFile(path.join(fixture.windowsDirectory, fixture.names.windowsUpdate), 'version: 9.9.9\nfiles:\n  - url: https://evil.example/setup.exe\n')
+    if (failure === 'blockmap') await writeFile(path.join(fixture.windowsDirectory, fixture.names.windowsBlockmap), Buffer.from('not gzip'))
     await assert.rejects(stageReleaseAssets(fixture.settings))
     await assert.rejects(readdir(fixture.outputDirectory), { code: 'ENOENT' }, 'invalid input must not produce release staging files')
   })
@@ -206,7 +231,7 @@ test('both platforms and checksums are uploaded to a draft before it can become 
   assert.equal(creation.draft, true)
   assert.equal(creation.target_commitish, fixture.commit)
   assert.equal(creation.prerelease, true)
-  assert.equal(client.calls.filter(call => call[0] === 'upload').length, 9)
+  assert.equal(client.calls.filter(call => call[0] === 'upload').length, assets.length)
   const tagCreation = client.calls.findIndex(call => call[0] === 'post' && call[1] === '/git/refs')
   assert.ok(tagCreation > client.calls.findLastIndex(call => call[0] === 'upload'))
   assert.deepEqual(client.calls[tagCreation][2], { ref: `refs/tags/${fixture.plan.tag}`, sha: fixture.commit })

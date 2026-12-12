@@ -8,6 +8,7 @@ import { randomUUID } from 'node:crypto'
 import type { DesktopFile, DesktopFolderResult, DesktopSaveResult, DesktopViewCommand } from './contracts.js'
 import { ipcNativeError, NativeAudioService } from './native-audio.js'
 import { APP_URL, CONTENT_SECURITY_POLICY, MAX_PROJECT_BYTES, PROJECT_EXTENSIONS, assetRelativePath, desktopMcpStartupErrorMessage, exportExtension, isAppUrl, isBundledLicenseUrl, isExternalUrl, safeFolderName, validateFolderFile, validateSaveRequest } from './policy.js'
+import { createUpdateController, loadWindowsUpdateFeed, updatesEnabled, type UpdateController } from './updater.js'
 
 const directory = dirname(fileURLToPath(import.meta.url))
 const cliMode = process.argv.includes('--mcp') ? 'mcp' : process.argv.includes('--mcp-token') ? 'token' : null
@@ -31,6 +32,7 @@ const pendingFiles: string[] = []
 let pendingClose: { id: string; timer: NodeJS.Timeout | null } | null = null
 /** Stem export folders the user picked in this session, by opaque token (docs/BOUNCE_FREEZE_STEMS.md). */
 const exportFolders = new Map<string, string>()
+let updates: UpdateController = createUpdateController(null)
 
 function trusted(event: IpcMainEvent | IpcMainInvokeEvent): boolean {
   return Boolean(window && !window.isDestroyed() && event.sender === window.webContents && event.senderFrame === window.webContents.mainFrame && isAppUrl(event.senderFrame?.url ?? ''))
@@ -124,13 +126,14 @@ function waitForClose(id: string): void {
   }, 12_000)
 }
 
-function requestClose(): void {
-  if (pendingClose || !window) return
-  if (fileDialogPending) { window.focus(); return }
+function requestClose(): 'started' | 'pending' | 'blocked' {
+  if (pendingClose || !window) return 'pending'
+  if (fileDialogPending) { window.focus(); return 'blocked' }
   const id = randomUUID()
   pendingClose = { id, timer: null }
   window.webContents.send('garak:before-close', id)
   waitForClose(id)
+  return 'started'
 }
 
 // Electron's zoomIn/zoomOut roles step by 0.5 level; Chromium clamps at roughly 25%–500%.
@@ -236,7 +239,22 @@ function installIpc(): void {
     const response = result as { requestId?: unknown; allowed?: unknown }
     if (response.requestId !== pendingClose?.id || typeof response.allowed !== 'boolean') return
     if (response.allowed) closeApproved()
-    else clearCloseRequest()
+    else { updates.cancelRestart(); clearCloseRequest() }
+  })
+  ipcMain.on('garak:update-listen', event => {
+    if (!trusted(event)) return
+    event.sender.send('garak:update-status', updates.status())
+  })
+  ipcMain.handle('garak:update-check', async event => {
+    assertTrusted(event)
+    return updates.check()
+  })
+  ipcMain.handle('garak:update-install', event => {
+    assertTrusted(event)
+    if (fileDialogPending || pendingClose || !updates.requestRestart()) return false
+    if (!window || window.isDestroyed()) return updates.installApproved()
+    window.close()
+    return true
   })
 }
 
@@ -390,7 +408,11 @@ async function createWindow(): Promise<void> {
     },
   })
   window.once('ready-to-show', () => window?.show())
-  window.on('close', event => { if (!allowClose) { event.preventDefault(); requestClose() } })
+  window.on('close', event => {
+    if (allowClose) return
+    event.preventDefault()
+    if (requestClose() === 'blocked') updates.cancelRestart()
+  })
   window.on('closed', () => { clearCloseRequest(); window = null; rendererReady = false; textFocused = false })
   if (process.platform === 'darwin') {
     const contents = window.webContents
@@ -420,6 +442,19 @@ async function createWindow(): Promise<void> {
     void nativeAudio?.request('engine.close').catch(() => {})
   })
   await window.loadURL(APP_URL)
+}
+
+async function startUpdates(): Promise<void> {
+  if (!updatesEnabled({ platform: process.platform, packaged: app.isPackaged, smokeTest: process.env.GARAK_DESKTOP_TEST_PROFILE != null })) return
+  try {
+    const feed = await loadWindowsUpdateFeed()
+    updates = createUpdateController(feed, {
+      onStatus: status => { if (window && !window.isDestroyed()) window.webContents.send('garak:update-status', status) },
+    })
+    if (window && !window.isDestroyed() && rendererReady) window.webContents.send('garak:update-status', updates.status())
+  } catch {
+    // A missing feed or an offline check must not stop the studio from opening.
+  }
 }
 
 async function runCli(): Promise<void> {
@@ -464,8 +499,13 @@ if (cliMode) {
     })
     app.on('before-quit', event => { if (window && !allowClose) { event.preventDefault(); window.close() } })
     app.on('window-all-closed', () => {
-      if (nativeAudio) void nativeAudio.dispose().then(() => app.quit(), () => app.quit())
-      else app.quit()
+      const finish = () => {
+        if (updates.restartRequested) updates.installApproved()
+        updates.dispose()
+        app.quit()
+      }
+      if (nativeAudio) void nativeAudio.dispose().then(finish, finish)
+      else finish()
     })
     app.whenReady().then(async () => {
       await serveAssets()
@@ -501,6 +541,7 @@ if (cliMode) {
       buildMenu()
       for (const argument of process.argv.slice(process.defaultApp ? 2 : 1)) queueProject(argument)
       await createWindow()
+      void startUpdates()
     }).catch(() => {
       dialog.showErrorBox('가락이음을 시작하지 못했습니다', '설치 파일을 다시 실행해주세요. 기존 프로젝트 데이터는 이 컴퓨터에 보관되어 있습니다.')
       app.exit(1)

@@ -4,6 +4,7 @@ import { BRAND } from '../brand'
 import { getThemeSnapshot, subscribeTheme, themeDefinition } from '../core/theme'
 import { getDesktopBridge } from '../platform/desktop'
 import { HeaderMenuSlot, HeaderMenusProvider } from './HeaderMenus'
+import { UpdateBanner } from './UpdateBanner'
 import './DesktopFrame.css'
 
 type WindowControlsOverlay = EventTarget & { readonly visible: boolean }
@@ -62,5 +63,6 @@ export function DesktopFrame({ children }: { children: ReactNode }) {
   return <HeaderMenusProvider location="desktop"><div className="desktop-window" data-platform={desktop.platform}>
     <DesktopTitleBar desktop={desktop}/>
     <div className="desktop-window-content">{children}</div>
+    <UpdateBanner/>
   </div></HeaderMenusProvider>
 }

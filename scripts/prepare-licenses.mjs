@@ -19,14 +19,21 @@ const licenses = JSON.parse(execFileSync(pnpmIsScript ? process.execPath : pnpm,
   cwd: repository, encoding: 'utf8', maxBuffer: 8 * 1024 * 1024, windowsHide: true,
 }))
 const dependencies = Object.values(licenses).flat().sort((a, b) => a.name.localeCompare(b.name))
+// Published tarballs that declare a license but omit the license file. Keyed by the
+// exact installed version so a newer tarball is reviewed instead of reused silently.
+const omittedLicenseFiles = new Map([
+  ['lazy-val@1.0.5', `package.json declares MIT (author Vladimir Krivosheev, https://github.com/develar/lazy-val). The 1.0.5 tarball does not include a LICENSE file.\n\nMIT License\n\nCopyright (c) Vladimir Krivosheev\n\nPermission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files (the "Software"), to deal in the Software without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is furnished to do so, subject to the following conditions:\n\nThe above copyright notice and this permission notice shall be included in all copies or substantial portions of the Software.\n\nTHE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.\n`],
+])
 const sections = [await readFile(path.join(repository, 'THIRD_PARTY_NOTICES.md'), 'utf8')]
 sections.push('\n## Installed runtime package notices\n\nThese packages retain their respective licenses. Versions are pinned in pnpm-lock.yaml.\n')
 for (const dependency of dependencies) {
   for (const directory of dependency.paths) {
     const pkg = JSON.parse(await readFile(path.join(directory, 'package.json'), 'utf8'))
     const names = (await readdir(directory)).filter(name => /^(?:licen[cs]e|copying|notice)(?:[._-].*)?$/i.test(name)).sort()
-    if (!names.length) throw new Error(`Missing license notice for ${pkg.name}@${pkg.version}`)
+    const omitted = omittedLicenseFiles.get(`${pkg.name}@${pkg.version}`)
+    if (!names.length && !omitted) throw new Error(`Missing license notice for ${pkg.name}@${pkg.version}`)
     sections.push(`\n### ${pkg.name}@${pkg.version} (${dependency.license})\n`)
+    if (!names.length) sections.push(`\n${omitted}\n`)
     for (const name of names) sections.push(`\n${name}\n\n${await readFile(path.join(directory, name), 'utf8')}\n`)
   }
 }
