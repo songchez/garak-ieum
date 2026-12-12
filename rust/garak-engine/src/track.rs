@@ -2,8 +2,8 @@
 //! (`buildTrack` + `prepareAutomation`): windows (frozen ones included) -> the source (a built-in instrument,
 //! instrument.rs, IEUM WAVE included, or a host source: VST3 through the host callback) -> monitored input (device
 //! input, route input or a return's send mix) -> inserts (built-in or host VST3) -> plug-in delay
-//! compensation -> fader/pan/mute (smoothed or automated per sample) -> output delay, with the pre-FX,
-//! post-FX and post-fader taps sends and routes read.
+//! compensation -> fader/pan/mute (smoothed or automated per sample; a settled static mix is one
+//! block-wide gain) -> output delay, with the pre-FX, post-FX and post-fader taps sends and routes read.
 
 use alloc::boxed::Box;
 use alloc::collections::BTreeMap;
@@ -953,82 +953,95 @@ impl Track {
         let mono = !(self.stereo_source || self.stereo_effects || (monitor && stereo_input));
         let mut peak = 0.0f32;
         let (mut fader, mut pan_value, mut mute_gain) = (self.fader, self.pan_value, self.mute_gain);
-        // (pan bits, sin, cos) of the last pan law evaluated; NaN bits never match a pan.
-        let mut law = (f64::NAN.to_bits() | 1, 0.0, 0.0);
-        for (i, [lo, ro]) in buf.as_chunks_mut::<2>().0.iter_mut().enumerate() {
-            let (gain, pan) = if !automated {
-                fader = math::mul_add(target_gain - fader, smoothing, fader);
-                pan_value = math::mul_add(target_pan - pan_value, smoothing, pan_value);
-                (fader, pan_value)
-            } else {
-                let at = (frame + i as i64) as f64;
-                let heard = if self.mute_lane.is_some() { plan.unmuted_audible } else { plan.audible };
-                match self.volume_lane.and_then(|v| lanes.get_mut(v)) {
-                    Some(l) => {
-                        fader = if heard {
-                            math::std_clamp(lane_value(&plan.automation, l, at), 0.0, 2.0)
-                        } else {
-                            0.0
-                        };
-                    }
-                    None => {
-                        let goal = if heard { f64::from(plan.gain) } else { 0.0 };
-                        fader = math::mul_add(goal - fader, smoothing, fader);
-                    }
-                }
-                match self.pan_lane.and_then(|v| lanes.get_mut(v)) {
-                    Some(l) => pan_value = math::std_clamp(lane_value(&plan.automation, l, at), -1.0, 1.0),
-                    None => pan_value = math::mul_add(target_pan - pan_value, smoothing, pan_value),
-                }
-                let muted = match self.mute_lane.and_then(|v| lanes.get_mut(v)) {
-                    Some(l) => lane_value(&plan.automation, l, at) >= 0.5,
-                    None => false,
-                };
-                let mute_target = if muted { 0.0 } else { 1.0 };
-                mute_gain = math::mul_add(mute_target - mute_gain, mute_smoothing, mute_gain);
-                if mute_target == 0.0 && mute_gain < 1e-4 {
-                    mute_gain = 0.0;
-                }
-                (fader * mute_gain, pan_value)
-            };
-            let (mut l, mut r) = (f64::from(*lo), f64::from(*ro));
-            // The pan law's sin/cos only change with the (smoothed) pan: once it settles they are
-            // reused (same values, two transcendentals per sample fewer).
-            if pan.to_bits() != law.0 {
-                let angle = if mono {
-                    (pan + 1.0) * garak_dsp::PI / 4.0
-                } else if pan < 0.0 {
-                    (pan + 1.0) * garak_dsp::PI / 2.0
+        // No automation, and both 12 ms glides already equal their targets: the smoother would add
+        // `0 * k` every sample. One constant pan law for the block matches that bit for bit
+        // (`SettledFrame` skips the same loop-carried update). A moving glide or any lane keeps the
+        // per-sample loop below, including its NaN flush and ±32 clamp.
+        let static_mix = !automated
+            && glide_settled(fader, target_gain, smoothing)
+            && glide_settled(pan_value, target_pan, smoothing);
+        if static_mix {
+            peak = apply_settled_fader(buf, fader, pan_value, mono);
+        } else {
+            // (pan bits, sin, cos) of the last pan law evaluated; NaN bits never match a pan.
+            let mut law = (f64::NAN.to_bits() | 1, 0.0, 0.0);
+            for (i, [lo, ro]) in buf.as_chunks_mut::<2>().0.iter_mut().enumerate() {
+                let (gain, pan) = if !automated {
+                    fader = math::mul_add(target_gain - fader, smoothing, fader);
+                    pan_value = math::mul_add(target_pan - pan_value, smoothing, pan_value);
+                    (fader, pan_value)
                 } else {
-                    pan * garak_dsp::PI / 2.0
+                    let at = (frame + i as i64) as f64;
+                    let heard = if self.mute_lane.is_some() { plan.unmuted_audible } else { plan.audible };
+                    match self.volume_lane.and_then(|v| lanes.get_mut(v)) {
+                        Some(l) => {
+                            fader = if heard {
+                                math::std_clamp(lane_value(&plan.automation, l, at), 0.0, 2.0)
+                            } else {
+                                0.0
+                            };
+                        }
+                        None => {
+                            let goal = if heard { f64::from(plan.gain) } else { 0.0 };
+                            fader = math::mul_add(goal - fader, smoothing, fader);
+                        }
+                    }
+                    match self.pan_lane.and_then(|v| lanes.get_mut(v)) {
+                        Some(l) => {
+                            pan_value = math::std_clamp(lane_value(&plan.automation, l, at), -1.0, 1.0)
+                        }
+                        None => pan_value = math::mul_add(target_pan - pan_value, smoothing, pan_value),
+                    }
+                    let muted = match self.mute_lane.and_then(|v| lanes.get_mut(v)) {
+                        Some(l) => lane_value(&plan.automation, l, at) >= 0.5,
+                        None => false,
+                    };
+                    let mute_target = if muted { 0.0 } else { 1.0 };
+                    mute_gain = math::mul_add(mute_target - mute_gain, mute_smoothing, mute_gain);
+                    if mute_target == 0.0 && mute_gain < 1e-4 {
+                        mute_gain = 0.0;
+                    }
+                    (fader * mute_gain, pan_value)
                 };
-                law = (pan.to_bits(), math::sin(angle), math::cos(angle));
-            }
-            let (_, sin, cos) = law;
-            // Equal-power mono panning; stereo sources and widened chains pan as a balance.
-            if mono {
-                r = l * sin;
-                l *= cos;
-            } else if pan < 0.0 {
-                l = math::mul_add(r, cos, l);
-                r *= sin;
-            } else if pan > 0.0 {
-                r = math::mul_add(l, sin, r);
-                l *= cos;
-            }
-            l *= gain;
-            r *= gain;
-            if !l.is_finite() {
-                l = 0.0;
-            }
-            if !r.is_finite() {
-                r = 0.0;
-            }
-            *lo = math::std_clamp(l, -32.0, 32.0) as f32;
-            *ro = math::std_clamp(r, -32.0, 32.0) as f32;
-            let louder = math::std_max(l.abs(), r.abs()) as f32;
-            if peak < louder {
-                peak = louder;
+                let (mut l, mut r) = (f64::from(*lo), f64::from(*ro));
+                // The pan law's sin/cos only change with the (smoothed) pan: once it settles they are
+                // reused (same values, two transcendentals per sample fewer).
+                if pan.to_bits() != law.0 {
+                    let angle = if mono {
+                        (pan + 1.0) * garak_dsp::PI / 4.0
+                    } else if pan < 0.0 {
+                        (pan + 1.0) * garak_dsp::PI / 2.0
+                    } else {
+                        pan * garak_dsp::PI / 2.0
+                    };
+                    law = (pan.to_bits(), math::sin(angle), math::cos(angle));
+                }
+                let (_, sin, cos) = law;
+                // Equal-power mono panning; stereo sources and widened chains pan as a balance.
+                if mono {
+                    r = l * sin;
+                    l *= cos;
+                } else if pan < 0.0 {
+                    l = math::mul_add(r, cos, l);
+                    r *= sin;
+                } else if pan > 0.0 {
+                    r = math::mul_add(l, sin, r);
+                    l *= cos;
+                }
+                l *= gain;
+                r *= gain;
+                if !l.is_finite() {
+                    l = 0.0;
+                }
+                if !r.is_finite() {
+                    r = 0.0;
+                }
+                *lo = math::std_clamp(l, -32.0, 32.0) as f32;
+                *ro = math::std_clamp(r, -32.0, 32.0) as f32;
+                let louder = math::std_max(l.abs(), r.abs()) as f32;
+                if peak < louder {
+                    peak = louder;
+                }
             }
         }
         self.fader = fader;
@@ -1082,6 +1095,123 @@ fn apply_live(
     }
 }
 
+/// `value == target` makes `(target - value) * k + value` return `value` for finite inputs. `-0`
+/// is the exception (`+0 + -0` is `+0`), and a non-finite coefficient would produce a NaN, so both
+/// stay on the per-sample smoother. Same predicate as [`garak_dsp::Smooth::settled`], plus the
+/// finite check that predicate relies on.
+#[inline(always)]
+fn glide_settled(value: f64, target: f64, smoothing: f64) -> bool {
+    value == target
+        && value.is_finite()
+        && smoothing.is_finite()
+        && !(value == 0.0 && value.is_sign_negative())
+}
+
+fn pan_angle(pan: f64, mono: bool) -> f64 {
+    if mono {
+        (pan + 1.0) * garak_dsp::PI / 4.0
+    } else if pan < 0.0 {
+        (pan + 1.0) * garak_dsp::PI / 2.0
+    } else {
+        pan * garak_dsp::PI / 2.0
+    }
+}
+
+/// Settled fader and pan: the per-sample law below, with the smoothing updates removed because they
+/// would not change `gain` or `pan`. Non-finite samples still become 0 and the stored sample is
+/// still clamped to ±32; the peak is still the pre-clamp magnitude.
+#[inline(never)]
+fn apply_settled_fader(buf: &mut [f32], gain: f64, pan: f64, mono: bool) -> f32 {
+    let (sin, cos) = if mono || pan < 0.0 || pan > 0.0 {
+        let angle = pan_angle(pan, mono);
+        (math::sin(angle), math::cos(angle))
+    } else {
+        (0.0, 0.0)
+    };
+    let mut peak = 0.0f32;
+    for [lo, ro] in buf.as_chunks_mut::<2>().0 {
+        let (mut l, mut r) = (f64::from(*lo), f64::from(*ro));
+        if mono {
+            r = l * sin;
+            l *= cos;
+        } else if pan < 0.0 {
+            l = math::mul_add(r, cos, l);
+            r *= sin;
+        } else if pan > 0.0 {
+            r = math::mul_add(l, sin, r);
+            l *= cos;
+        }
+        l *= gain;
+        r *= gain;
+        if !l.is_finite() {
+            l = 0.0;
+        }
+        if !r.is_finite() {
+            r = 0.0;
+        }
+        *lo = math::std_clamp(l, -32.0, 32.0) as f32;
+        *ro = math::std_clamp(r, -32.0, 32.0) as f32;
+        let louder = math::std_max(l.abs(), r.abs()) as f32;
+        if peak < louder {
+            peak = louder;
+        }
+    }
+    peak
+}
+
+/// The pre-change per-sample fader (no automation), kept for the bit-exact check and the timing
+/// comparison. Release builds do not contain it.
+#[cfg(test)]
+#[inline(never)]
+fn fader_per_sample(
+    buf: &mut [f32],
+    mut fader: f64,
+    mut pan_value: f64,
+    target_gain: f64,
+    target_pan: f64,
+    smoothing: f64,
+    mono: bool,
+) -> (f32, f64, f64) {
+    let mut peak = 0.0f32;
+    let mut law = (f64::NAN.to_bits() | 1, 0.0, 0.0);
+    for [lo, ro] in buf.as_chunks_mut::<2>().0 {
+        fader = math::mul_add(target_gain - fader, smoothing, fader);
+        pan_value = math::mul_add(target_pan - pan_value, smoothing, pan_value);
+        let (gain, pan) = (fader, pan_value);
+        let (mut l, mut r) = (f64::from(*lo), f64::from(*ro));
+        if pan.to_bits() != law.0 {
+            let angle = pan_angle(pan, mono);
+            law = (pan.to_bits(), math::sin(angle), math::cos(angle));
+        }
+        let (_, sin, cos) = law;
+        if mono {
+            r = l * sin;
+            l *= cos;
+        } else if pan < 0.0 {
+            l = math::mul_add(r, cos, l);
+            r *= sin;
+        } else if pan > 0.0 {
+            r = math::mul_add(l, sin, r);
+            l *= cos;
+        }
+        l *= gain;
+        r *= gain;
+        if !l.is_finite() {
+            l = 0.0;
+        }
+        if !r.is_finite() {
+            r = 0.0;
+        }
+        *lo = math::std_clamp(l, -32.0, 32.0) as f32;
+        *ro = math::std_clamp(r, -32.0, 32.0) as f32;
+        let louder = math::std_max(l.abs(), r.abs()) as f32;
+        if peak < louder {
+            peak = louder;
+        }
+    }
+    (peak, fader, pan_value)
+}
+
 /// Freeze/bounce output (C++ `TrackRuntime::render` with `timeline.preFader`): the compensated post-insert
 /// signal without pan, fader or mute; a mono track keeps its render mono (right channel silent). Returns the
 /// block peak after non-finite samples are zeroed.
@@ -1101,4 +1231,184 @@ fn pre_fader_output(buf: &mut [f32], mono: bool) -> f32 {
         }
     }
     peak
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use alloc::vec;
+    use alloc::vec::Vec;
+
+    fn pattern(n: usize) -> Vec<f32> {
+        (0..n)
+            .map(|i| match i % 19 {
+                0 => 0.0,
+                1 => -0.0,
+                2 => 0.5,
+                3 => -0.25,
+                4 => 1.0,
+                5 => -1.0,
+                6 => 32.0,
+                7 => -32.0,
+                8 => 40.0,
+                9 => -40.0,
+                10 => 1e-20,
+                11 => -1e-20,
+                12 => 3.5,
+                13 => f32::NAN,
+                14 => f32::INFINITY,
+                15 => f32::NEG_INFINITY,
+                16 => f32::MIN,
+                17 => f32::MAX,
+                _ => 0.125,
+            })
+            .collect()
+    }
+
+    fn bits_eq(got: &[f32], want: &[f32]) {
+        assert_eq!(got.len(), want.len());
+        for (i, (x, y)) in got.iter().zip(want).enumerate() {
+            assert_eq!(x.to_bits(), y.to_bits(), "sample {i}: {x:e} vs {y:e}");
+        }
+    }
+
+    #[test]
+    fn settled_fader_matches_the_per_sample_smoother() {
+        let smoothing = math::smoothing(48_000.0, 0.012);
+        let mut cases = vec![
+            (0.0, 0.0, false),
+            (1.0, 0.0, false),
+            (0.8, 0.35, true),
+            (1.25, -0.4, true),
+            (2.0, -1.0, false),
+            (0.5, 1.0, false),
+            (0.0, -0.2, true),
+            (1.0, 0.0, true),
+        ];
+        // The glide is not settled, so the block path must not claim it.
+        assert!(!glide_settled(0.0, 1.0, smoothing));
+        assert!(!glide_settled(-0.0, -0.0, smoothing));
+        assert!(!glide_settled(1.0, 1.0, f64::NAN));
+        assert!(!glide_settled(f64::INFINITY, f64::INFINITY, smoothing));
+        assert!(glide_settled(0.0, 0.0, smoothing));
+        cases.push((0.0, 0.0, true));
+        for (gain, pan, mono) in cases {
+            assert!(glide_settled(gain, gain, smoothing), "{gain}");
+            assert!(glide_settled(pan, pan, smoothing), "{pan}");
+            let src = pattern(256);
+            let mut got = src.clone();
+            let mut want = src;
+            let peak = apply_settled_fader(&mut got, gain, pan, mono);
+            let (want_peak, end_fader, end_pan) =
+                fader_per_sample(&mut want, gain, pan, gain, pan, smoothing, mono);
+            bits_eq(&got, &want);
+            assert_eq!(peak.to_bits(), want_peak.to_bits());
+            assert_eq!(end_fader.to_bits(), gain.to_bits());
+            assert_eq!(end_pan.to_bits(), pan.to_bits());
+        }
+    }
+
+    fn bench_ns(mut body: impl FnMut()) -> u128 {
+        use std::time::Instant;
+        for _ in 0..10 {
+            body();
+        }
+        let start = Instant::now();
+        for _ in 0..200 {
+            body();
+        }
+        start.elapsed().as_nanos()
+    }
+
+    #[test]
+    #[ignore = "release timing of the settled fader"]
+    fn bench_settled_fader() {
+        use core::hint::black_box;
+        use std::println;
+        let frames = 4_096usize;
+        let tracks = 8usize;
+        let smoothing = math::smoothing(48_000.0, 0.012);
+        let template = {
+            let mut samples = vec![0.0f32; tracks * frames * 2];
+            for (i, s) in samples.iter_mut().enumerate() {
+                *s = ((i % 50) as f32 - 25.0) / 25.0;
+            }
+            samples
+        };
+        let mut buf = template.clone();
+        let samples = (tracks * frames) as u128;
+        let report = |label: &str, ns: u128| {
+            let per = ns / 200 / samples;
+            println!(
+                "fader {label}: {per} ns/frame/track ({ns} ns / 200 x {tracks} tracks x {frames} frames)"
+            );
+        };
+        report(
+            "restore only",
+            bench_ns(|| {
+                buf.copy_from_slice(&template);
+                black_box(&buf);
+            }),
+        );
+        report(
+            "previous stereo pan -0.35",
+            bench_ns(|| {
+                buf.copy_from_slice(&template);
+                for t in 0..tracks {
+                    let slice = &mut buf[t * frames * 2..(t + 1) * frames * 2];
+                    black_box(fader_per_sample(slice, 0.8, -0.35, 0.8, -0.35, smoothing, false));
+                }
+            }),
+        );
+        report(
+            "settled stereo pan -0.35",
+            bench_ns(|| {
+                buf.copy_from_slice(&template);
+                for t in 0..tracks {
+                    let slice = &mut buf[t * frames * 2..(t + 1) * frames * 2];
+                    black_box(apply_settled_fader(slice, 0.8, -0.35, false));
+                }
+            }),
+        );
+        report(
+            "previous mono pan 0.2",
+            bench_ns(|| {
+                buf.copy_from_slice(&template);
+                for t in 0..tracks {
+                    let slice = &mut buf[t * frames * 2..(t + 1) * frames * 2];
+                    black_box(fader_per_sample(slice, 1.0, 0.2, 1.0, 0.2, smoothing, true));
+                }
+            }),
+        );
+        report(
+            "settled mono pan 0.2",
+            bench_ns(|| {
+                buf.copy_from_slice(&template);
+                for t in 0..tracks {
+                    let slice = &mut buf[t * frames * 2..(t + 1) * frames * 2];
+                    black_box(apply_settled_fader(slice, 1.0, 0.2, true));
+                }
+            }),
+        );
+        report(
+            "previous stereo pan 0",
+            bench_ns(|| {
+                buf.copy_from_slice(&template);
+                for t in 0..tracks {
+                    let slice = &mut buf[t * frames * 2..(t + 1) * frames * 2];
+                    black_box(fader_per_sample(slice, 1.0, 0.0, 1.0, 0.0, smoothing, false));
+                }
+            }),
+        );
+        report(
+            "settled stereo pan 0",
+            bench_ns(|| {
+                buf.copy_from_slice(&template);
+                for t in 0..tracks {
+                    let slice = &mut buf[t * frames * 2..(t + 1) * frames * 2];
+                    black_box(apply_settled_fader(slice, 1.0, 0.0, false));
+                }
+            }),
+        );
+    }
 }
