@@ -113,7 +113,19 @@ class RustEffect final : public Effect {
     }
     metered_ = kind_ == GARAK_RS_FX_COMPRESSOR || kind_ == GARAK_RS_FX_LIMITER || kind_ == GARAK_RS_FX_GATE;
   }
-  ~RustEffect() override { if (state_) ::operator delete(state_, std::align_val_t(garak_rs_fx_align())); }
+  ~RustEffect() override {
+    // A partition may still be queued on the process-wide tail thread (any live RenderEngine
+    // keeps that thread armed). Free the state only while the worker is held out.
+    const bool reverb = kind_ == GARAK_RS_FX_REVERB;
+    if (reverb) garak_rs_reverb_tail_suspend();
+    if (state_) ::operator delete(state_, std::align_val_t(garak_rs_fx_align()));
+    state_ = nullptr;
+    if (reverb) {
+      std::vector<float>().swap(storage_);
+      std::vector<float>().swap(kernels_);
+      garak_rs_reverb_tail_resume();
+    }
+  }
   RustEffect(const RustEffect&) = delete;
   RustEffect& operator=(const RustEffect&) = delete;
   DynamicsTap* dynamics() noexcept override { return metered_ ? &tap_ : nullptr; }
@@ -173,7 +185,17 @@ class RustGuitarRig final : public Effect {
       throw std::invalid_argument("Rust guitar rig initialisation failed");
     }
   }
-  ~RustGuitarRig() override { if (state_) ::operator delete(state_, std::align_val_t(garak_rs_rig_align())); }
+  ~RustGuitarRig() override {
+    const bool reverb = std::any_of(kernels_.begin(), kernels_.end(), [](const std::vector<float>& k) { return !k.empty(); });
+    if (reverb) garak_rs_reverb_tail_suspend();
+    if (state_) ::operator delete(state_, std::align_val_t(garak_rs_rig_align()));
+    state_ = nullptr;
+    if (reverb) {
+      std::vector<float>().swap(storage_);
+      for (auto& kernels : kernels_) std::vector<float>().swap(kernels);
+      garak_rs_reverb_tail_resume();
+    }
+  }
   RustGuitarRig(const RustGuitarRig&) = delete;
   RustGuitarRig& operator=(const RustGuitarRig&) = delete;
   void process(float* stereo, std::uint32_t frames) noexcept override { garak_rs_rig_process(state_, stereo, frames); }

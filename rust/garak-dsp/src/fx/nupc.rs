@@ -456,8 +456,8 @@ impl core::fmt::Debug for Job {
 
 // SAFETY: exclusive to the audio thread unless `state` is QUEUED or RUNNING, in which
 // case only the tail worker (or the audio thread after it has observed the worker leave
-// RUNNING) touches the buffers. `tail_barrier` waits for RUNNING to finish before the
-// owning graph is dropped.
+// RUNNING) touches the buffers. `tail_suspend` keeps the worker out of every job until
+// `tail_resume`, which the owner calls only after the job and its buffers are freed.
 unsafe impl Send for Job {}
 
 impl Job {
@@ -754,8 +754,8 @@ struct Slot {
 }
 
 // SAFETY: a slot is written by one producer after it claims `seq`, and read by the single
-// consumer after it observes that claim. `tail_barrier` makes the consumer the control thread
-// only while producers refuse to push (`HOLD`).
+// consumer after it observes that claim. `tail_suspend` is that consumer, and producers
+// that passed the `HOLD` check are counted in `INFLIGHT` until their publish is visible.
 unsafe impl Sync for Slot {}
 
 const Q: usize = 128;
@@ -791,16 +791,76 @@ static OFFLINE: AtomicBool = AtomicBool::new(false);
 static HOLD: AtomicBool = AtomicBool::new(false);
 static BUSY: AtomicBool = AtomicBool::new(false);
 static LATE: AtomicU64 = AtomicU64::new(0);
+/// Producers inside [`push`] after they decided `HOLD` was clear. [`tail_suspend`] waits for
+/// this to hit zero before it drains, so a publish cannot land in the queue after the drain.
+static INFLIGHT: AtomicUsize = AtomicUsize::new(0);
+/// Re-entrant owner of [`tail_suspend`]. Zero means unlocked. Thread keys are never zero.
+static SUSPEND_OWNER: AtomicUsize = AtomicUsize::new(0);
+static SUSPEND_DEPTH: AtomicUsize = AtomicUsize::new(0);
+/// Test hook: `run_job` spins while this is set, so a test can free a reverb the worker has
+/// already entered. Production builds leave it out; the load would sit on every tail job.
+#[cfg(test)]
+static PAUSE_JOB: AtomicBool = AtomicBool::new(false);
+
+fn thread_key() -> usize {
+    #[cfg(windows)]
+    {
+        unsafe extern "system" {
+            fn GetCurrentThreadId() -> u32;
+        }
+        // SAFETY: GetCurrentThreadId has no preconditions and does not return 0.
+        unsafe { GetCurrentThreadId() as usize }
+    }
+    #[cfg(unix)]
+    {
+        unsafe extern "C" {
+            fn pthread_self() -> *mut core::ffi::c_void;
+        }
+        // SAFETY: pthread_self has no preconditions. A null handle is not a live thread.
+        let key = unsafe { pthread_self() } as usize;
+        if key == 0 { 1 } else { key }
+    }
+    #[cfg(not(any(windows, unix)))]
+    {
+        1
+    }
+}
+
+fn lock_suspend() {
+    let me = thread_key();
+    loop {
+        let owner = SUSPEND_OWNER.load(Ordering::Relaxed);
+        if owner == me {
+            SUSPEND_DEPTH.fetch_add(1, Ordering::Relaxed);
+            return;
+        }
+        if owner == 0 && SUSPEND_OWNER.compare_exchange(0, me, Ordering::SeqCst, Ordering::Relaxed).is_ok() {
+            SUSPEND_DEPTH.store(1, Ordering::Relaxed);
+            return;
+        }
+        core::hint::spin_loop();
+    }
+}
+
+fn unlock_suspend() {
+    let left = SUSPEND_DEPTH.fetch_sub(1, Ordering::Relaxed);
+    if left == 1 {
+        SUSPEND_OWNER.store(0, Ordering::SeqCst);
+    }
+}
 
 fn push(desc: Desc) -> bool {
-    if HOLD.load(Ordering::Acquire) {
+    INFLIGHT.fetch_add(1, Ordering::SeqCst);
+    if HOLD.load(Ordering::SeqCst) {
+        INFLIGHT.fetch_sub(1, Ordering::SeqCst);
         return false;
     }
     let slots = &QUEUE.slots;
     let mut pos = QUEUE.tail.load(Ordering::Relaxed);
+    let mut published = false;
     // A few collisions with other audio threads; never waits on the worker.
     for _ in 0..8 {
-        let Some(slot) = slots.get(pos % Q) else { return false };
+        let Some(slot) = slots.get(pos % Q) else { break };
         let seq = slot.seq.load(Ordering::Acquire);
         let dif = seq as isize - pos as isize;
         if dif == 0 {
@@ -812,18 +872,22 @@ fn push(desc: Desc) -> bool {
             ) {
                 Ok(_) => {
                     unsafe { *slot.desc.get() = desc };
+                    // Release, sequenced-before the `INFLIGHT` decrement below, so a suspend
+                    // that observes `INFLIGHT == 0` also observes this slot.
                     slot.seq.store(pos.wrapping_add(1), Ordering::Release);
-                    return true;
+                    published = true;
+                    break;
                 }
                 Err(p) => pos = p,
             }
         } else if dif < 0 {
-            return false;
+            break;
         } else {
             pos = QUEUE.tail.load(Ordering::Relaxed);
         }
     }
-    false
+    INFLIGHT.fetch_sub(1, Ordering::SeqCst);
+    published
 }
 
 fn pop() -> Option<Desc> {
@@ -854,6 +918,10 @@ unsafe fn run_job(ctx: *mut u8) {
         job.state.store(IDLE, Ordering::Release);
         return;
     }
+    #[cfg(test)]
+    while PAUSE_JOB.load(Ordering::Relaxed) {
+        core::hint::spin_loop();
+    }
     let done = job.pump(usize::MAX);
     if job.serial.load(Ordering::Acquire) != serial || job.cancel.load(Ordering::Acquire) == serial || !done {
         job.state.store(IDLE, Ordering::Release);
@@ -883,11 +951,12 @@ pub fn tail_arm(on: bool) {
 }
 
 /// One queued tail job. The host's tail thread calls this; false means the queue was empty
-/// or a graph retire has asked the worker to stand aside.
+/// or a retire is holding the worker out ([`tail_suspend`]).
 ///
-/// `BUSY` / `HOLD` are `SeqCst`. A release store of `BUSY` followed by an acquire load of
-/// `HOLD` can be reordered (x86 store buffer included), so the barrier could observe `BUSY`
-/// clear, drop the queue, and free the reverb while this thread was already inside the job.
+/// `BUSY` covers the whole visit, including the gap between the `HOLD` check and the pop.
+/// Clearing `HOLD` before the caller has freed the reverb lets this thread pass the second
+/// check and run a job whose owner is already gone (the Windows native-engine access
+/// violation). [`tail_suspend`] therefore leaves `HOLD` set until [`tail_resume`].
 pub fn tail_pump() -> bool {
     if HOLD.load(Ordering::SeqCst) {
         return false;
@@ -906,16 +975,54 @@ pub fn tail_pump() -> bool {
     true
 }
 
-/// Control thread, before a retired graph is dropped: stop the worker taking new jobs, wait
-/// until it has left the one it is inside, and discard anything still queued (live reverbs
-/// finish those on the audio thread at their deadline — same steps, same bits).
-pub fn tail_barrier() {
-    HOLD.store(true, Ordering::SeqCst);
-    while BUSY.load(Ordering::SeqCst) {
-        core::hint::spin_loop();
+/// Stop the worker from entering a job, wait until it has left the one it is in, and discard
+/// anything still queued. `HOLD` stays set: the caller frees reverbs, then [`tail_resume`].
+/// Live reverbs finish a discarded job on the audio thread at the same deadline.
+///
+/// Re-entrant on the calling thread, so an effect destructor can suspend while the engine
+/// destructor already holds the worker out. Two control threads take turns.
+pub fn tail_suspend() {
+    lock_suspend();
+    if SUSPEND_DEPTH.load(Ordering::Relaxed) == 1 {
+        HOLD.store(true, Ordering::SeqCst);
+        while BUSY.load(Ordering::SeqCst) || INFLIGHT.load(Ordering::SeqCst) != 0 {
+            core::hint::spin_loop();
+        }
+        while pop().is_some() {}
     }
-    while pop().is_some() {}
-    HOLD.store(false, Ordering::SeqCst);
+}
+
+/// Pairs with [`tail_suspend`]. The outermost resume lets the worker take jobs again.
+/// A resume that does not belong to this thread is ignored, so a double resume cannot
+/// drop the depth of a suspend another thread is still inside.
+pub fn tail_resume() {
+    if SUSPEND_OWNER.load(Ordering::Relaxed) != thread_key() {
+        return;
+    }
+    if SUSPEND_DEPTH.load(Ordering::Relaxed) == 1 {
+        HOLD.store(false, Ordering::SeqCst);
+    }
+    unlock_suspend();
+}
+
+/// Quiesce the worker and let it continue. Callers that free a reverb in between use
+/// [`tail_suspend`] and [`tail_resume`] instead: resuming here reopens the window this
+/// function used to leave open.
+pub fn tail_barrier() {
+    tail_suspend();
+    tail_resume();
+}
+
+/// `true` while the worker is inside [`tail_pump`], including a job paused by [`pause_tail_jobs`].
+#[cfg(test)]
+pub fn tail_worker_busy() -> bool {
+    BUSY.load(Ordering::SeqCst)
+}
+
+/// Park the worker inside the job it has already entered. Tests only.
+#[cfg(test)]
+pub fn pause_tail_jobs(on: bool) {
+    PAUSE_JOB.store(on, Ordering::Relaxed);
 }
 
 /// Jobs the audio thread had to finish itself because the worker missed the deadline.

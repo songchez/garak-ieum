@@ -18,6 +18,7 @@ use super::nupc::{self, HEAD};
 pub(crate) use super::nupc::StereoConvolver;
 pub use super::nupc::{
     set_convolution_offline, tail_arm, tail_barrier, tail_late_jobs, tail_pump, tail_reset_stats,
+    tail_resume, tail_suspend,
 };
 
 use super::Kernel;
@@ -484,5 +485,88 @@ mod tests {
         );
         assert!((rms - 0.00125 * 44100.0 / sr).abs() < 1e-6, "{rms}");
         assert!(!generate_ir(sr, 1, 1.0, &mut l[..10], &mut r, &mut scratch));
+    }
+
+    /// Another engine keeps the process-wide tail thread armed while this convolver is freed.
+    /// 1056 frames fires the 1024-point partition and stops inside its slack, so the job is still
+    /// in flight. The worker is parked inside that job; freeing without waiting is the Windows
+    /// native-engine access violation (`live edits preserve voices and tails`).
+    #[test]
+    fn freeing_an_in_flight_tail_does_not_race_the_worker() {
+        let _guard = tail_test_lock();
+        let ir_len: usize = 12_000;
+        let ir: std::vec::Vec<f32> =
+            (0..ir_len).map(|i| math::sinf(i as f32 * 0.02) * (1.0 - i as f32 / ir_len as f32)).collect();
+        let mut kernels = vec![0.0f32; kernel_len(ir_len)];
+        assert!(prepare_kernels(&ir, &ir, ir_len, &mut kernels));
+        nupc::tail_arm(false);
+        nupc::tail_barrier();
+        nupc::set_convolution_offline(false);
+        nupc::tail_arm(true);
+        let stop = std::sync::Arc::new(core::sync::atomic::AtomicBool::new(false));
+        let worker = {
+            let stop = std::sync::Arc::clone(&stop);
+            std::thread::spawn(move || {
+                while !stop.load(core::sync::atomic::Ordering::Relaxed) {
+                    if !nupc::tail_pump() {
+                        std::thread::yield_now();
+                    }
+                }
+            })
+        };
+        // Declared first so it resumes after `conv` / `state` go out of scope, still inside the suspend.
+        #[derive(Debug)]
+        struct TailHold(bool);
+        impl Drop for TailHold {
+            fn drop(&mut self) {
+                if self.0 {
+                    nupc::tail_resume();
+                }
+            }
+        }
+        let mut entered = 0u32;
+        for _ in 0..8 {
+            let mut hold = TailHold(false);
+            nupc::pause_tail_jobs(true);
+            let mut state = vec![0.0f32; nupc::channel_state_floats(ir_len)];
+            let mut carver = Carver::new(&mut state);
+            let mut conv =
+                nupc::Convolver::new(ir_len, &kernels[..nupc::channel_kernel_floats(ir_len)], &mut carver);
+            assert!(carver.ok());
+            for i in 0..1056 {
+                let _ = conv.sample(if i == 0 { 0.2 } else { 0.0 });
+            }
+            let mut saw_busy = false;
+            for _ in 0..100_000 {
+                if nupc::tail_worker_busy() {
+                    saw_busy = true;
+                    break;
+                }
+                std::thread::yield_now();
+            }
+            if saw_busy {
+                entered += 1;
+                let release = std::thread::spawn(|| {
+                    std::thread::sleep(core::time::Duration::from_millis(2));
+                    nupc::pause_tail_jobs(false);
+                });
+                // Returns only after the parked worker has left the job. The convolver is freed
+                // before `hold` resumes; freeing first is the use-after-free.
+                nupc::tail_suspend();
+                hold.0 = true;
+                assert!(release.join().is_ok());
+            } else {
+                nupc::pause_tail_jobs(false);
+                nupc::tail_suspend();
+                hold.0 = true;
+            }
+            // Scope ends: `conv`, then `carver`, then `state`, then `hold` (which resumes).
+        }
+        assert!(entered > 0, "the tail worker never entered a queued partition");
+        nupc::pause_tail_jobs(false);
+        stop.store(true, core::sync::atomic::Ordering::Relaxed);
+        assert!(worker.join().is_ok());
+        nupc::tail_arm(false);
+        nupc::tail_barrier();
     }
 }
