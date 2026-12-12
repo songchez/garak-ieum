@@ -1,12 +1,15 @@
 import { readFile } from 'node:fs/promises'
 import { describe, expect, it, vi } from 'vitest'
-import { UPDATE_CHECK_DELAY_MS, assertUnsignedUpdateFeed, createUpdateController, displayPercent, displayVersion, updatesEnabled, type UpdateFeed } from './updater'
+import { UPDATE_CHECK_DELAY_MS, assertUnsignedUpdateFeed, configureWindowsUpdateFeed, createUpdateController, displayPercent, displayVersion, updatesEnabled, type UpdateFeed } from './updater'
 
 function feed(patch: Partial<UpdateFeed> = {}): UpdateFeed & { emit(event: string, payload?: unknown): void; quitAndInstall: ReturnType<typeof vi.fn> } {
   const listeners = new Map<string, Set<(...args: unknown[]) => void>>()
   const value: UpdateFeed & { emit(event: string, payload?: unknown): void; quitAndInstall: ReturnType<typeof vi.fn> } = {
     autoDownload: false,
     autoInstallOnAppQuit: false,
+    allowPrerelease: false,
+    channel: null,
+    allowDowngrade: false,
     logger: console,
     on(event, listener) {
       const group = listeners.get(event) ?? new Set()
@@ -56,6 +59,82 @@ describe('where automatic updates run', () => {
   })
 })
 
+describe('preview releases', () => {
+  it('allows GitHub prereleases and does not set a channel or allow a downgrade', () => {
+    const source = feed()
+    configureWindowsUpdateFeed(source)
+    expect(source.allowPrerelease).toBe(true)
+    // A channel of "preview" or "latest" would skip plain tags such as v0.3.9.
+    expect(source.channel).toBeNull()
+    expect(source.allowDowngrade).toBe(false)
+  })
+
+  it('reads a plain SemVer preview tag from the release list when prereleases are allowed', async () => {
+    const { GitHubProvider } = await import('electron-updater/out/providers/GitHubProvider.js') as {
+      GitHubProvider: new (options: { owner: string; repo: string; provider: 'github' }, updater: object, runtime: { executor: { request(options: Record<string, unknown>): Promise<string> }; platform: string }) => {
+        getLatestVersion(): Promise<{ version: string; path: string }>
+      }
+    }
+    const atom = `<?xml version="1.0" encoding="UTF-8"?>
+<feed xmlns="http://www.w3.org/2005/Atom">
+  <entry>
+    <title>가락이음 0.3.9 Preview</title>
+    <link rel="alternate" href="https://github.com/songchez/garak-ieum/releases/tag/v0.3.9"/>
+    <content></content>
+  </entry>
+  <entry>
+    <title>가락이음 0.3.0</title>
+    <link rel="alternate" href="https://github.com/songchez/garak-ieum/releases/tag/v0.3.0"/>
+    <content></content>
+  </entry>
+</feed>`
+    const yml = (version: string) => `version: ${version}\nfiles:\n  - url: Garak-Ieum-Setup-${version}-x64.exe\n    sha512: AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=\n    size: 10\npath: Garak-Ieum-Setup-${version}-x64.exe\nsha512: AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=\nreleaseDate: '2026-12-12T00:00:00.000Z'\n`
+    const requested: string[] = []
+    function target(options: Record<string, unknown>): string {
+      const href = typeof options.href === 'string' ? options.href : ''
+      const path = typeof options.path === 'string' ? options.path : ''
+      const hostname = typeof options.hostname === 'string' ? options.hostname : ''
+      return href || `${hostname}${path}`
+    }
+    function provider(allowPrerelease: boolean, channel: string | null) {
+      return new GitHubProvider(
+        { provider: 'github', owner: 'songchez', repo: 'garak-ieum' },
+        { allowPrerelease, channel, currentVersion: '0.3.8', fullChangelog: false },
+        {
+          platform: 'win32',
+          executor: {
+            async request(options) {
+              const url = target(options)
+              requested.push(url)
+              if (url.includes('.atom')) return atom
+              if (url.endsWith('/releases/latest') || url.includes('/releases/latest?')) return JSON.stringify({ tag_name: 'v0.3.0' })
+              const version = url.includes('/v0.3.9/') ? '0.3.9' : '0.3.0'
+              if (url.includes('latest.yml')) return yml(version)
+              throw new Error(`unexpected updater request: ${url}`)
+            },
+          },
+        },
+      )
+    }
+
+    requested.length = 0
+    const preview = await provider(true, null).getLatestVersion()
+    expect(preview.version).toBe('0.3.9')
+    expect(preview.path).toBe('Garak-Ieum-Setup-0.3.9-x64.exe')
+    expect(requested.some(url => url.includes('releases.atom'))).toBe(true)
+    expect(requested.some(url => url.includes('/download/v0.3.9/latest.yml'))).toBe(true)
+    expect(requested.some(url => url.includes('/releases/latest'))).toBe(false)
+
+    requested.length = 0
+    const stableOnly = await provider(false, null).getLatestVersion()
+    expect(stableOnly.version).toBe('0.3.0')
+    expect(requested.some(url => url.includes('/releases/latest'))).toBe(true)
+    expect(requested.some(url => url.includes('/download/v0.3.9/'))).toBe(false)
+
+    await expect(provider(true, 'preview').getLatestVersion()).rejects.toThrow(/No published versions on GitHub/)
+  })
+})
+
 describe('update status', () => {
   it('keeps version and percent values the renderer is allowed to show', () => {
     expect(displayVersion('1.2.3')).toBe('1.2.3')
@@ -73,6 +152,9 @@ describe('update status', () => {
     const controller = createUpdateController(source, { onStatus: status => { seen.push(status.phase) }, schedule: () => () => {} })
     expect(source.autoDownload).toBe(true)
     expect(source.autoInstallOnAppQuit).toBe(true)
+    expect(source.allowPrerelease).toBe(true)
+    expect(source.channel).toBeNull()
+    expect(source.allowDowngrade).toBe(false)
     expect(source.logger).toBeNull()
     source.emit('update-available', { version: '1.2.4' })
     source.emit('download-progress', { percent: 42 })

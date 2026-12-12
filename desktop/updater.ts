@@ -8,6 +8,23 @@ const VERSION = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-((?:0|[1-9]\d*|[0-
 export interface UpdateFeed {
   autoDownload: boolean
   autoInstallOnAppQuit: boolean
+  /**
+   * GitHub provider only. When false, electron-updater 6 reads `/releases/latest`,
+   * which skips prereleases. Preview builds must set this; their versions have no
+   * SemVer prerelease suffix, so the library default stays false.
+   */
+  allowPrerelease: boolean
+  /**
+   * Leave unset. electron-updater treats a set channel as a SemVer prerelease
+   * identifier (`0.3.9-preview.1`). Our preview tags are plain versions
+   * (`v0.3.8`) published with GitHub `prerelease: true`. With this unset and
+   * `allowPrerelease` set, a stable current version takes the first
+   * `releases.atom` entry — including that preview — and downloads `latest.yml`
+   * from its tag. Assigning `channel` also forces `allowDowngrade`.
+   */
+  channel?: string | null
+  /** Must stay false. The channel setter turns this on; we never assign channel. */
+  allowDowngrade?: boolean
   logger: { info?(message: string): void; warn?(message: string): void; error?(message: string): void; debug?(message: string): void } | null
   on(event: string, listener: (...args: unknown[]) => void): void
   removeListener?(event: string, listener: (...args: unknown[]) => void): void
@@ -40,6 +57,19 @@ export function assertUnsignedUpdateFeed(feed: { publisherName?: unknown }): voi
   if (feed.publisherName != null) throw new Error('Unsigned Windows updates cannot set publisherName.')
 }
 
+/**
+ * Packaged Windows feed. Downloads in the background and installs on a normal
+ * quit. Preview releases are included; the update channel stays unset so a
+ * plain SemVer tag published as a GitHub prerelease is still found.
+ */
+export function configureWindowsUpdateFeed(feed: UpdateFeed): void {
+  assertUnsignedUpdateFeed(feed)
+  feed.autoDownload = true
+  feed.autoInstallOnAppQuit = true
+  feed.logger = null
+  feed.allowPrerelease = true
+}
+
 export function displayVersion(value: unknown): string | null {
   return typeof value === 'string' && value.length <= 64 && VERSION.test(value) ? value : null
 }
@@ -70,12 +100,9 @@ export function createUpdateController(feed: UpdateFeed | null, options: {
       dispose: () => {},
     }
   }
-  assertUnsignedUpdateFeed(feed)
-  // Download in the background, and let electron-updater install on a normal quit
-  // (silent, no relaunch). An in-session restart happens only through installApproved.
-  feed.autoDownload = true
-  feed.autoInstallOnAppQuit = true
-  feed.logger = null
+  configureWindowsUpdateFeed(feed)
+  // An in-session restart happens only through installApproved. Quit installs
+  // silently and does not relaunch.
 
   let status: DesktopUpdateStatus = IDLE
   let restartRequested = false
@@ -164,6 +191,6 @@ export function createUpdateController(feed: UpdateFeed | null, options: {
 export async function loadWindowsUpdateFeed(): Promise<UpdateFeed> {
   const imported = await import('electron-updater')
   const feed = imported.autoUpdater as UpdateFeed
-  assertUnsignedUpdateFeed(feed)
+  configureWindowsUpdateFeed(feed)
   return feed
 }
