@@ -53,8 +53,10 @@ jobs:
       CSC_IDENTITY_AUTO_DISCOVERY: 'false'
       # Download caches only. The release build still compiles, tests and packages; these
       # directories never replace the installer or skip native:test / desktop:test.
-      ELECTRON_CACHE: ${{ github.workspace }}/.cache/electron
-      ELECTRON_BUILDER_CACHE: ${{ github.workspace }}/.cache/electron-builder
+      # They stay outside the repo: electron-builder runs icon-tool.js from its cache, and a
+      # cache inside this package ("type": "module") makes Node treat that CommonJS file as ESM.
+      ELECTRON_CACHE: ${{ runner.temp }}/garak-electron
+      ELECTRON_BUILDER_CACHE: ${{ runner.temp }}/garak-electron-builder
       # The native build's ctest includes the vintage instruments' CPU budget (8 voices < 3 % of one core). On
       # shared installer runners it is reported, not enforced; rust.yml enforces it. Parity is always enforced.
       GARAK_CPU_GATES: report
@@ -80,8 +82,8 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
-            .cache/electron
-            .cache/electron-builder
+            ${{ runner.temp }}/garak-electron
+            ${{ runner.temp }}/garak-electron-builder
           key: electron-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('pnpm-lock.yaml') }}
 
       - name: Install locked dependencies
