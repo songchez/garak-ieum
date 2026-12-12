@@ -451,20 +451,11 @@ void pluginTimingAndCompensation(){
 }
 
 void editsPreserveVoicesAndTails(){
-  auto step=[](const char* name){std::fprintf(stderr,"editsPreserveVoicesAndTails: %s\n",name);std::fflush(stderr);};
-  step("project");
   auto p=project(48000,48000);auto t=synthTrack();t.source.params["level"]=.1;t.notes={{1,0,24000,48000,60,1}};t.inserts={{"delay","delay",true,{{"amount",.7},{"time",.25},{"feedback",.3}}, {}}};p.tracks.push_back(t);
-  step("prepare");
-  RenderEngine edited(48000,256),reference(48000,256);edited.submit(edited.prepare(p,{}));reference.submit(reference.prepare(p,{}));check(edited.play()&&reference.play(),"Play failed");
-  step("first render");
-  (void)render(edited,7000);(void)render(reference,7000);
-  step("noop update");
+  RenderEngine edited(48000,256),reference(48000,256);edited.submit(edited.prepare(p,{}));reference.submit(reference.prepare(p,{}));check(edited.play()&&reference.play(),"Play failed");(void)render(edited,7000);(void)render(reference,7000);
   p.revision=1;edited.submit(edited.prepare(p,{}));check(edited.play(),"Repeated play queue failed");auto x=render(edited,10000,67),y=render(reference,10000,67);checkSame(x,y,2e-6,"No-op graph update/repeated play restarted voices or delay history");
-  step("knob edit");
   p.tracks[0].source.params["bell"]=.5;p.tracks[0].source.params["release"]=1.1;edited.submit(edited.prepare(p,{}));x=render(edited,1000,67);y=render(reference,1000,67);checkSame(x,y,2e-6,"Instrument knob edit restarted or retuned an existing voice");
-  step("mix edit");
   p.revision=2;p.tracks[0].gain=.4f;p.tracks[0].inserts[0].params["feedback"] = .4;edited.submit(edited.prepare(p,{}));const auto before=edited.snapshot().frame;(void)render(edited,64);check(edited.snapshot().frame==before+64,"Mix edit moved transport");check(edited.snapshot().revision==2,"Mix revision not applied");edited.collectRetired();
-  step("reverb");
 
   auto reverb=dsp::makeEffect("reverb",{{"amount",.8}},8000,120), replacement=dsp::makeEffect("reverb",{{"amount",.8}},8000,120), unchanged=dsp::makeEffect("reverb",{{"amount",.8}},8000,120);
   std::vector<float>first(1000*2);first[0]=first[1]=.2f;auto original=first;reverb->process(first.data(),1000);unchanged->process(original.data(),1000);
@@ -1624,24 +1615,10 @@ void updatesWithRenderAhead(){
   check(workerHeapOperations.load()==0,"A render-ahead worker allocated or freed heap storage");
 }
 
-#if defined(_WIN32)
-#include <windows.h>
-static LONG WINAPI garakCrash(EXCEPTION_POINTERS* info) {
-  std::fprintf(stderr, "CRASH code %08lx address %p\n",
-    info && info->ExceptionRecord ? info->ExceptionRecord->ExceptionCode : 0,
-    info && info->ExceptionRecord ? info->ExceptionRecord->ExceptionAddress : nullptr);
-  std::fflush(stderr);
-  return EXCEPTION_CONTINUE_SEARCH;
-}
-#endif
-
 int main(){
   // ctest captures stdout fully buffered; a crash then hides every PASS line.
   std::setvbuf(stdout, nullptr, _IONBF, 0);
   std::setvbuf(stderr, nullptr, _IONBF, 0);
-#if defined(_WIN32)
-  SetUnhandledExceptionFilter(garakCrash);
-#endif
   const std::pair<const char*,void(*)()>tests[]={{"synths and block independence",synthsAndBlockIndependence},{"audio windows, resampling and cycle",audioWindowsAndLoop},{"region gain, fade curves and crossfade",regionGainFadesAndCrossfade},{"sample zones and required assets",sampledZonesAndMissingAssets},{"live MIDI release and equal-power panning",liveMidiAndPanning},{"piano key-release noise",pianoReleaseNoise},{"native monitoring and capture ring",monitoringAndRecording},{"per-track physical inputs and layout swap",perTrackInputRouting},{"simultaneous multi-take capture",simultaneousTakes},{"loopback latency detection",latencyDetection},{"callback overload counting",overloadCounting},{"built-in effects and guitar rig",builtinEffectsAndGuitar},{"guitar rig rack pedals and tuner",guitarRigPedalsAndTuner},{"guitar rig repeated modules",guitarRigInstances},{"nonuniform reverb convolution",reverbPartitionAccuracy},{"sigimsae effects",sigimsaeEffects},{"VST event timing and delay compensation",pluginTimingAndCompensation},{"live edits preserve voices and tails",editsPreserveVoicesAndTails},{"offline consistency and validation",offlineConsistencyAndValidation},{"concurrent control/audio isolation",concurrentControlAndRender},
     {"multi-core tracks are bit-identical",multicoreBitIdentical},{"render-ahead equals callback rendering",renderAheadMatchesCallback},
     {"render-ahead yields live tracks",renderAheadLiveTracks},{"multi-core stress with random buffers",processingStress},{"parametric EQ and sweep filter",parametricEqAndSweep},{"dynamics meters",dynamicsMeters},{"metronome clicks, count-in and export",metronomeClicks},{"tempo map frames, clicks and synced effects",tempoMapFrames},{"meter map: metronome accents across time-signature changes",meterMapClicks},{"track-input routes, taps and loop prevention",trackInputRoutes},{"sustain pedal: VST3 CC64 timing, chase, live deferral and retrigger",sustainPedal},{"send/return buses: gains, single processing, PDC and tails",sendReturns},{"MIDI controllers: bend, vibrato, expression, chase, live and VST3",midiControllers},{"tempo map x returns x controllers",tempoSendsControllers},{"track automation lanes",trackAutomation},{"automation x tempo map x sends x returns",automationTempoSendsReturns},
