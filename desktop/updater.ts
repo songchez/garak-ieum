@@ -1,4 +1,4 @@
-import type { DesktopUpdateStatus } from './contracts.js'
+import { WINDOWS_UPDATE_ARGUMENT, type DesktopUpdateStatus } from './contracts.js'
 
 /** How long after launch before the first update check. It must not delay the window. */
 export const UPDATE_CHECK_DELAY_MS = 4_000
@@ -46,10 +46,40 @@ export interface UpdateController {
   dispose(): void
 }
 
-const IDLE: DesktopUpdateStatus = { phase: 'idle', version: null, percent: null }
+const IDLE: DesktopUpdateStatus = { phase: 'idle', version: null, percent: null, message: null }
+
+function reported(phase: DesktopUpdateStatus['phase'], version: string | null, percent: number | null, message: string | null = null): DesktopUpdateStatus {
+  return { phase, version, percent, message }
+}
 
 export function updatesEnabled(input: { platform: string; packaged: boolean; smokeTest: boolean }): boolean {
   return input.platform === 'win32' && input.packaged && !input.smokeTest
+}
+
+/** Renderer argv flag. Empty unless this process should offer Windows updates. */
+export function windowsUpdateArguments(input: { platform: string; packaged: boolean; smokeTest: boolean }): string[] {
+  return updatesEnabled(input) ? [WINDOWS_UPDATE_ARGUMENT] : []
+}
+
+/**
+ * A short reason safe to show in the renderer. URLs, paths, and tokens stay here.
+ * Unknown failures get a generic retry line rather than the updater's raw text.
+ */
+export function updateErrorText(error: unknown): string {
+  const raw = error instanceof Error ? error.message
+    : typeof error === 'string' ? error
+      : error && typeof error === 'object' && 'message' in error && typeof error.message === 'string' ? error.message
+        : ''
+  const text = raw.replace(/\s+/g, ' ').trim()
+  if (/ENOTFOUND|EAI_AGAIN|ETIMEDOUT|ECONNRESET|ECONNREFUSED|ENETUNREACH|EHOSTUNREACH|ERR_INTERNET|ERR_NETWORK|ERR_NAME_NOT_RESOLVED|ERR_CONNECTION|getaddrinfo|offline|network/i.test(text)) {
+    return '인터넷 연결을 확인해 주세요.'
+  }
+  if (/sha512|checksum|signature|digest mismatch/i.test(text)) return '업데이트 파일이 손상되었습니다.'
+  if (/ENOSPC|no space|disk full/i.test(text)) return '디스크 공간을 확인해 주세요.'
+  if (/EACCES|EPERM|permission denied/i.test(text)) return '업데이트 파일을 저장할 권한이 없습니다.'
+  if (/404|No published versions|not found/i.test(text)) return '게시된 업데이트를 찾지 못했습니다.'
+  if (/timeout|timed out/i.test(text)) return '업데이트 서버 응답이 없습니다.'
+  return '잠시 후 다시 시도해 주세요.'
 }
 
 /** electron-updater 6 verifies Authenticode only when a publisher name is configured. */
@@ -127,32 +157,32 @@ export function createUpdateController(feed: UpdateFeed | null, options: {
     const next = versionOf(info)
     if (!next) return
     version = next
-    publish({ phase: 'available', version, percent: null })
+    publish(reported('available', version, null))
   })
   listen('download-progress', progress => {
     const percent = displayPercent(progress && typeof progress === 'object' ? (progress as { percent?: unknown }).percent : null)
-    publish({ phase: 'downloading', version, percent })
+    publish(reported('downloading', version, percent))
   })
   listen('update-downloaded', info => {
     const next = versionOf(info)
     if (next) version = next
-    publish({ phase: 'downloaded', version, percent: null })
+    publish(reported('downloaded', version, null))
   })
   listen('update-not-available', () => {
     if (status.phase === 'downloaded' || status.phase === 'downloading') return
     version = null
     publish(IDLE)
   })
-  listen('error', () => {
+  listen('error', error => {
     if (status.phase === 'downloaded') return
-    publish({ phase: 'error', version: null, percent: null })
+    publish(reported('error', null, null, updateErrorText(error)))
   })
 
   async function check(): Promise<DesktopUpdateStatus> {
     if (disposed) return status
     try { await feed!.checkForUpdates() }
-    catch {
-      if (!disposed && status.phase !== 'downloaded') publish({ phase: 'error', version: null, percent: null })
+    catch (error) {
+      if (!disposed && status.phase !== 'downloaded') publish(reported('error', null, null, updateErrorText(error)))
     }
     return status
   }

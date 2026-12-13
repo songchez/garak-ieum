@@ -7,7 +7,8 @@ export const ZOOM_LIMITS = {
   pianoX: { min: 12, max: 240 },
   pianoY: { min: 8, max: 40 },
   mixerWidth: { min: 64, max: 160 },
-  mixerFader: { min: 80, max: 220 },
+  /** 32px lets a short bottom panel fit the fader instead of clipping the track name. */
+  mixerFader: { min: 32, max: 220 },
   deviceScale: { min: .75, max: 1.5 },
 } as const satisfies Record<string, ZoomAxis>
 

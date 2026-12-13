@@ -179,7 +179,7 @@
 .cstrip .cstrip-buttons{width:100%;min-width:0}
 .cstrip .track-buttons--strip{display:flex;width:100%;gap:2px;justify-content:center}
 .cstrip .track-buttons--strip>button{flex:1 1 0;min-width:0;max-width:22px;padding:0;overflow:hidden}
-.cstrip .volume-slider--vertical .volume-track{width:6px;border-radius:3px;background:var(--surface-sunken,#0003);box-shadow:inset 0 0 0 1px var(--border-subtle)}
+.cstrip .volume-slider--vertical .volume-track{width:6px;min-height:0;border-radius:3px;background:var(--surface-sunken,#0003);box-shadow:inset 0 0 0 1px var(--border-subtle)}
 .cstrip .volume-slider--vertical .volume-meter{left:1px;width:4px;border-radius:2px}
 .cstrip .volume-slider--vertical .volume-unity{left:-9px;right:auto;width:5px;height:1px;background:var(--text-muted)}
 .cstrip .volume-slider--vertical .volume-thumb{left:50%;right:auto;width:24px;height:12px;margin:0 0 -6px -12px;border-radius:3px;background:linear-gradient(var(--ink-90,#e6e3d8),var(--ink-54,#8d8a7e));border:1px solid #0007;box-shadow:0 2px 4px #0008}
@@ -187,19 +187,24 @@
 .cstrip .volume-slider--vertical:focus-visible .volume-thumb{outline:2px solid var(--accent);outline-offset:1px}
 /* Mixer in a short editor panel: the fader shrinks first so the name bar stays visible. */
 .mixer .cstrip{min-height:0;overflow:hidden}
-.mixer .cstrip.compact .cstrip-fader{flex:1 1 var(--fader-h,110px);min-height:28px}
-.mixer .cstrip .cstrip-name{flex-shrink:0}
+.mixer .cstrip.compact .cstrip-fader{flex:1 1 var(--fader-h,110px);flex-direction:column;min-height:24px}
+.mixer .cstrip-fader>.volume-slider--vertical{flex:1 1 auto;width:40px;height:auto;min-height:0}
+.mixer .cstrip .cstrip-pan,.mixer .cstrip .cstrip-buttons,.mixer .cstrip .cstrip-db,.mixer .cstrip .cstrip-icon,.mixer .cstrip .cstrip-name{flex-shrink:0}
 /* …then the insert list scrolls (at least one slot stays visible) instead of pushing the name bar out. */
 .mixer .cstrip-inserts{flex:0 1 auto;min-height:var(--slot-h);overflow-y:auto;overscroll-behavior:contain;scrollbar-width:thin}
 .mixer .cstrip-inserts>*{flex-shrink:0}
 .mixer .cstrip-inserts .cstrip-insert-empty{position:sticky;bottom:0;z-index:1;background:var(--surface-canvas-alt)}
-/* A very short panel (1280×720 with the default split) drops the decorative rows so fader and name still fit. */
+/* A short panel drops decorative rows so the fader, sends, buttons, and name still fit. */
 .mixer{container:mixer/size}
-@container mixer (max-height:250px){.mixer .cstrip-kind,.mixer .cstrip-icon{display:none}}
+@container mixer (max-height:250px){.mixer .cstrip-kind,.mixer .cstrip-icon,.mixer .cstrip-output{display:none}}
+@container mixer (max-height:190px){.mixer .cstrip-pan,.mixer .cstrip-db{display:none}}
+@container mixer (max-height:160px){.mixer .cstrip-instrument{display:none}.mixer .cstrip-inserts,.mixer .cstrip-sends{min-height:0}}
 .insp-note{flex:1;min-width:0;font-size:10px;line-height:1.35;color:var(--text-warning,#d9a03f)}
 .insp-select--narrow{flex:0 0 64px}
 /* 센드 (docs/SENDS_RETURNS.md): one knob per return with a pre/post toggle. */
-.cstrip-sends{display:flex;flex-wrap:wrap;align-items:center;gap:2px 3px;padding:2px 1px;border-top:1px solid var(--border-subtle);border-bottom:1px solid var(--border-subtle)}
+.cstrip-sends{display:flex;flex-wrap:wrap;align-items:center;align-content:flex-start;gap:2px 3px;padding:2px 1px;border-top:1px solid var(--border-subtle);border-bottom:1px solid var(--border-subtle)}
+/* Many returns wrap into rows. In the mixer those rows scroll instead of pushing the fader and name out. */
+.mixer .cstrip-sends{flex:0 1 auto;min-height:28px;max-height:min(120px,40%);overflow-x:hidden;overflow-y:auto;overscroll-behavior:contain;scrollbar-width:thin}
 .cstrip-sends-title{flex:1 0 100%;color:var(--text-muted);font-size:8px;line-height:10px}
 .cstrip-sends-return{justify-content:space-between;font-size:8px;color:var(--text-muted)}
 .cstrip-sends-return .cstrip-sends-title{flex:0 1 auto}

@@ -424,7 +424,7 @@ export function GuitarRigEditor({ device, track, audioState, onParam, onParams, 
   }
 
   return createPortal(<div className="gr-backdrop" onPointerDown={event => { event.stopPropagation(); if (event.target === event.currentTarget && !document.querySelector('[data-daw-gesture]')) onClose() }}>
-    <section ref={dialogRef} className="gr-editor" role="dialog" aria-modal="true" aria-labelledby={titleId} aria-describedby={hintId} tabIndex={-1} data-guitar-rig-dialog="" onKeyDown={keyDown}>
+    <section ref={dialogRef} className="gr-editor" role="dialog" aria-modal="true" aria-labelledby={titleId} aria-describedby={hintId} tabIndex={-1} data-guitar-rig-dialog="" data-audition-dialog="" onKeyDown={keyDown}>
       <header className="gr-header"><div className="gr-heading"><span className="gr-eyebrow">GARAKIEUM · GUITAR WORKSHOP</span><h2 id={titleId}>기타 앰프</h2><p>{track.name}</p></div>
         <div className="gr-header-actions"><button className={`gr-power${device.enabled ? ' is-on' : ''}`} onClick={onToggle} aria-pressed={device.enabled}><Icon name="power" size={15}/>{device.enabled ? '앰프 시스템 켜짐' : '전체 바이패스'}</button><button className="gr-close" onClick={onClose} aria-label="기타 앰프 편집기 닫기"><Icon name="close" size={20}/></button></div>
       </header>

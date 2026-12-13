@@ -41,7 +41,8 @@ export default function Mixer({project,engine,recording,focusedTrackId,selectedT
   /** Every channel across the width, faders as tall as the panel allows. */
   function fit(){
     const el=channelsRef.current,first=el?.querySelector<HTMLElement>('.cstrip');if(!el)return
-    const channelWidth=Math.floor(fitScale(Math.max(1,project.tracks.length),el.clientWidth-8,ZOOM_LIMITS.mixerWidth))
+    const master=el.querySelector<HTMLElement>('.mixer-master')
+    const channelWidth=Math.floor(fitScale(Math.max(1,project.tracks.length),el.clientWidth-(master?.offsetWidth??0)-8,ZOOM_LIMITS.mixerWidth))
     let faderHeight=zoom.faderHeight
     if(first){const faderEl=first.querySelector<HTMLElement>('.cstrip-fader');const used=first.offsetHeight-(faderEl?.offsetHeight??fader);faderHeight=Math.floor(clampZoom(el.clientHeight-used-10,ZOOM_LIMITS.mixerFader))}
     anchor.current={pos:0,px:0};onZoomChange?.({channelWidth,faderHeight})
@@ -60,11 +61,13 @@ export default function Mixer({project,engine,recording,focusedTrackId,selectedT
   // ChannelStrip passes its click event to onSelect even though the prop is typed without one.
   const select=(id:string)=>(e?:React.MouseEvent)=>onTrackClick(id,{range:!!e?.shiftKey,toggle:!!(e&&(e.metaKey||e.ctrlKey)),trackOnly:!!e?.altKey})
   return <div className="mixer" ref={rootRef} data-keyboard-scope="mixer" tabIndex={-1} aria-label="믹서" style={{'--ch-w':`${width}px`,'--fader-h':`${fader}px`} as React.CSSProperties} onPointerDown={e=>{if(e.target instanceof Element&&!e.target.closest('button,input,textarea,select,a[href],[tabindex]'))e.currentTarget.focus({preventScroll:true})}}>
-    <div className="mixer-channels" ref={channelsRef}>{project.tracks.map(track=><div key={track.id} className={`mixer-channel ${selectedTrackIds.has(track.id)?'selected':''} ${track.hidden?'hidden-track':''}`} data-track-id={track.id} onContextMenu={e=>{e.preventDefault();setMenu({id:track.id,x:e.clientX,y:e.clientY})}}>
-      <ChannelStrip {...strip} track={track} project={project} engine={engine} recording={recording} compact arm={effectiveArm(track,focusedTrackId,project.tracks)} implicitMute={implicitlyMuted(track,project)} focused={track.id===focusedTrackId} onSelect={select(track.id)}/>
-      {editingId===track.id&&<input className="channel-rename" autoFocus defaultValue={track.name} aria-label={`${track.name} 이름 바꾸기`} onClick={e=>e.stopPropagation()} onPointerDown={e=>e.stopPropagation()} onContextMenu={e=>e.stopPropagation()} onFocus={e=>e.currentTarget.select()} onKeyDown={e=>{e.stopPropagation();if(e.key==='Enter'){e.preventDefault();finishRename(track,e.currentTarget.value)}else if(e.key==='Escape'){e.preventDefault();finishRename(track,null)}}} onBlur={e=>finishRename(track,e.currentTarget.value)}/>}
-    </div>)}</div>
-    <div className="mixer-master"><ChannelStrip track={undefined} project={project} engine={engine} recording={recording} compact arm="off" implicitMute={false} onTrackChange={strip.onTrackChange} onTrackButton={strip.onTrackButton} onTrackSweep={strip.onTrackSweep} onMasterChange={strip.onMasterChange}/></div>
+    <div className="mixer-scroll" ref={channelsRef}><div className="mixer-row">
+      <div className="mixer-channels">{project.tracks.map(track=><div key={track.id} className={`mixer-channel ${selectedTrackIds.has(track.id)?'selected':''} ${track.hidden?'hidden-track':''}`} data-track-id={track.id} onContextMenu={e=>{e.preventDefault();setMenu({id:track.id,x:e.clientX,y:e.clientY})}}>
+        <ChannelStrip {...strip} track={track} project={project} engine={engine} recording={recording} compact arm={effectiveArm(track,focusedTrackId,project.tracks)} implicitMute={implicitlyMuted(track,project)} focused={track.id===focusedTrackId} onSelect={select(track.id)}/>
+        {editingId===track.id&&<input className="channel-rename" autoFocus defaultValue={track.name} aria-label={`${track.name} 이름 바꾸기`} onClick={e=>e.stopPropagation()} onPointerDown={e=>e.stopPropagation()} onContextMenu={e=>e.stopPropagation()} onFocus={e=>e.currentTarget.select()} onKeyDown={e=>{e.stopPropagation();if(e.key==='Enter'){e.preventDefault();finishRename(track,e.currentTarget.value)}else if(e.key==='Escape'){e.preventDefault();finishRename(track,null)}}} onBlur={e=>finishRename(track,e.currentTarget.value)}/>}
+      </div>)}</div>
+      <div className="mixer-master"><ChannelStrip track={undefined} project={project} engine={engine} recording={recording} compact arm="off" implicitMute={false} onTrackChange={strip.onTrackChange} onTrackButton={strip.onTrackButton} onTrackSweep={strip.onTrackSweep} onMasterChange={strip.onMasterChange}/></div>
+    </div></div>
     {menu&&menuTrack&&<ContextMenu x={menu.x} y={menu.y} items={menuItems(menuTrack)} onClose={()=>setMenu(null)} label={`${menuTrack.name} 채널 메뉴`}/>}
   </div>
 }

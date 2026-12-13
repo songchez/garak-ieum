@@ -43,6 +43,7 @@ const bridge: DesktopBridge = {
   },
   ready: () => { ipcRenderer.send('garak:ready') },
   updates: {
+    supported: process.argv.includes('--garak-updates'),
     subscribe(callback) {
       const release = subscribe<DesktopUpdateStatus>('garak:update-status', callback)
       ipcRenderer.send('garak:update-listen')
