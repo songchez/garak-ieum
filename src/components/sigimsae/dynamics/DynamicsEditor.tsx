@@ -79,7 +79,7 @@ export function DynamicsEditor(props: EditorProps) {
   const range = kind === 'gate' ? 60 : 24
   return createPortal(
     <div className="dyn-backdrop" onPointerDown={event => { event.stopPropagation(); if (event.target === event.currentTarget && !document.querySelector('[data-daw-gesture]')) onClose() }}>
-      <section ref={dialogRef} className="dyn-editor" role="dialog" aria-modal="true" aria-labelledby={titleId} aria-describedby={hintId} tabIndex={-1} onKeyDown={keyDown} data-kind={kind}>
+      <section ref={dialogRef} className="dyn-editor" role="dialog" aria-modal="true" data-audition-dialog="" aria-labelledby={titleId} aria-describedby={hintId} tabIndex={-1} onKeyDown={keyDown} data-kind={kind}>
         <header className="dyn-editor-head">
           <div>
             <p className="dyn-eyebrow">시김새 · 다이내믹</p>

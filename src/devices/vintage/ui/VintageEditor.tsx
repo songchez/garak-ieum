@@ -85,7 +85,7 @@ export function VintageEditor(props: VintageEditorProps) {
   }
 
   return createPortal(<div className="vt-overlay" onPointerDown={event => { event.stopPropagation(); if (event.target === event.currentTarget && !document.querySelector('[data-daw-gesture]')) latestClose.current() }}>
-    <div ref={dialogRef} className="vt-editor" data-vintage-editor={props.instrument} role="dialog" aria-modal="true" aria-labelledby={titleId} tabIndex={-1} onKeyDown={keyDown}
+    <div ref={dialogRef} className="vt-editor" data-vintage-editor={props.instrument} data-audition-dialog="" role="dialog" aria-modal="true" aria-labelledby={titleId} tabIndex={-1} onKeyDown={keyDown}
       style={{ '--vt-accent': ACCENT[props.instrument] } as CSSProperties}>
       <VintageEditorPanel {...props} titleId={titleId} announce={announce} onAnnounce={setAnnounce}/>
     </div>

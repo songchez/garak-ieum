@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { ZOOM_LIMITS, ZOOM_STORAGE_KEY, defaultZoom, fitScale, loadZoom, sanitizeZoom, saveZoom, wheelFactor, wheelPixels, zoomAround, zoomBy } from './zoom'
+import { ZOOM_LIMITS, ZOOM_STORAGE_KEY, clampZoom, defaultZoom, fitScale, loadZoom, sanitizeZoom, saveZoom, wheelFactor, wheelPixels, zoomAround, zoomBy } from './zoom'
 
 describe('zoom math', () => {
   it('multiplies and clamps to the axis bounds', () => {
@@ -31,6 +31,13 @@ describe('zoom math', () => {
     expect(fitScale(16, 800, ZOOM_LIMITS.timelineX)).toBe(50)
     expect(fitScale(1000, 800, ZOOM_LIMITS.timelineX)).toBe(4)
     expect(fitScale(0, 800, ZOOM_LIMITS.timelineX)).toBe(200)
+  })
+
+  it('lets a short mixer panel shrink the fader below the old 80px floor', () => {
+    expect(ZOOM_LIMITS.mixerFader.min).toBeLessThanOrEqual(36)
+    expect(clampZoom(48, ZOOM_LIMITS.mixerFader)).toBe(48)
+    expect(clampZoom(10, ZOOM_LIMITS.mixerFader)).toBe(ZOOM_LIMITS.mixerFader.min)
+    expect(sanitizeZoom({ mixer: { faderHeight: 40 } }, defaultZoom({ width: 1280, height: 900 })).mixer.faderHeight).toBe(40)
   })
 
   it('normalizes wheel delta modes and clamps a single event', () => {

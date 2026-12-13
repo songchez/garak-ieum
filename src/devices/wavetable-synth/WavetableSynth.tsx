@@ -120,7 +120,7 @@ export function WavetableSynth({ patch, onPatchChange, onClose, trackId, trackNa
   const tabIndex = TABS.findIndex(item => item.id === tab)
   const matrixProps = { routes: patch.routes, onUpdate: updateRoute, onRemove: removeRoute, onAdd: addRoute }
   return createPortal(<div className="iw-overlay" onPointerDown={event => { if (event.target === event.currentTarget) latest.current.onClose() }}>
-    <div className="iw-synth" data-wavetable-synth-dialog="" role="dialog" aria-modal="true" aria-labelledby={id + '-title'} aria-describedby={id + '-engine-status'} tabIndex={-1} ref={dialogRef} onKeyDown={keyDown}>
+    <div className="iw-synth" data-wavetable-synth-dialog="" data-audition-dialog="" role="dialog" aria-modal="true" aria-labelledby={id + '-title'} aria-describedby={id + '-engine-status'} tabIndex={-1} ref={dialogRef} onKeyDown={keyDown}>
       <SynthEditorContext.Provider value={{ patch, setParameter, selectedSource, assign: addRoute, inspect: setInspector }}>
         <header className="iw-header">
           <div className="iw-brand"><svg className="iw-brand-mark" viewBox="0 0 32 32" aria-hidden="true"><path d="M3 18V9m6 17V5m7 18V9m7 18V4m6 15v-7"/></svg><div><h1 id={id + '-title'}>IEUM <b>WAVE</b></h1><span>이음 웨이브 <i>·</i> WAVETABLE SYNTHESIZER</span></div></div>

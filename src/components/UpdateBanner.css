@@ -1,6 +1,6 @@
 .update-banner {
   position: fixed;
-  z-index: 40;
+  z-index: 4500;
   top: calc(var(--desktop-titlebar-height, 32px) + 10px);
   left: 50%;
   transform: translateX(-50%);
@@ -29,4 +29,5 @@
   font-weight: 600;
   white-space: nowrap;
 }
+.update-banner.is-error { border-color: color-mix(in srgb, var(--danger) 55%, var(--border-default)); }
 .update-banner-dismiss { color: var(--text-muted); padding: 4px 6px; font-size: 11px; white-space: nowrap; }

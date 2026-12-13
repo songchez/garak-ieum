@@ -29,12 +29,20 @@ export interface DesktopFolderResult {
 /** Windows packaged-app update state. Other platforms stay idle and never show it. */
 export type DesktopUpdatePhase = 'idle' | 'available' | 'downloading' | 'downloaded' | 'error'
 
+/** Appended to the renderer argv only when packaged Windows updates are on. */
+export const WINDOWS_UPDATE_ARGUMENT = '--garak-updates'
+
 export interface DesktopUpdateStatus {
   phase: DesktopUpdatePhase
   /** A SemVer string from the update feed, or null when the feed did not provide one. */
   version: string | null
   /** 0–100 while downloading; null in every other phase. */
   percent: number | null
+  /**
+   * A short Korean reason while `phase` is `'error'`; null otherwise.
+   * Never a URL, path, token, or raw updater message.
+   */
+  message: string | null
 }
 
 export interface DesktopBridge {
@@ -66,6 +74,8 @@ export interface DesktopBridge {
   ready(): void
   /** Present in the desktop preload. Idle everywhere except a packaged Windows app. */
   readonly updates?: {
+    /** True only when this process was launched with packaged Windows updates enabled. */
+    readonly supported: boolean
     subscribe(callback: (status: DesktopUpdateStatus) => void): () => void
     check(): Promise<DesktopUpdateStatus>
     /** Asks the user to save, then installs and restarts. Returns false when no update is ready. */
