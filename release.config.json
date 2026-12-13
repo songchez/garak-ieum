@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
-  "version": "0.3.8",
+  "version": "0.3.9",
   "channel": "preview",
   "publish": true,
-  "notes": "releases/0.3.8.md"
+  "notes": "releases/0.3.9.md"
 }
