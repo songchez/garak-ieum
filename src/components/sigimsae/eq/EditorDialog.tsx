@@ -25,7 +25,7 @@ export function EditorDialog({ eyebrow, title, subtitle, onClose, children, acti
     else if (!event.shiftKey && active === last) { event.preventDefault(); first.focus() }
   }
   return createPortal(<div className="sgd-backdrop" onPointerDown={event => { event.stopPropagation(); if (event.target === event.currentTarget && !document.querySelector('[data-daw-gesture]')) close.current() }}>
-    <section ref={dialog} className="sgd" role="dialog" aria-modal="true" aria-labelledby={titleId} aria-describedby={hint ? hintId : undefined} tabIndex={-1} onKeyDown={keyDown}>
+    <section ref={dialog} className="sgd" role="dialog" aria-modal="true" data-audition-dialog="" aria-labelledby={titleId} aria-describedby={hint ? hintId : undefined} tabIndex={-1} onKeyDown={keyDown}>
       <header className="sgd-head">
         <div className="sgd-heading"><span className="sgd-eyebrow">{eyebrow}</span><h2 id={titleId}>{title}</h2>{subtitle && <p>{subtitle}</p>}</div>
         <div className="sgd-actions">{actions}<button className="sgd-close" onClick={() => close.current()} aria-label={`${title} 편집기 닫기`} title="닫기 (Esc)"><Icon name="close" size={18}/></button></div>

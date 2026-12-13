@@ -8,7 +8,7 @@ import { randomUUID } from 'node:crypto'
 import type { DesktopFile, DesktopFolderResult, DesktopSaveResult, DesktopViewCommand } from './contracts.js'
 import { ipcNativeError, NativeAudioService } from './native-audio.js'
 import { APP_URL, CONTENT_SECURITY_POLICY, MAX_PROJECT_BYTES, PROJECT_EXTENSIONS, assetRelativePath, desktopMcpStartupErrorMessage, exportExtension, isAppUrl, isBundledLicenseUrl, isExternalUrl, safeFolderName, validateFolderFile, validateSaveRequest } from './policy.js'
-import { createUpdateController, loadWindowsUpdateFeed, updatesEnabled, type UpdateController } from './updater.js'
+import { createUpdateController, loadWindowsUpdateFeed, updatesEnabled, windowsUpdateArguments, type UpdateController } from './updater.js'
 
 const directory = dirname(fileURLToPath(import.meta.url))
 const cliMode = process.argv.includes('--mcp') ? 'mcp' : process.argv.includes('--mcp-token') ? 'token' : null
@@ -404,7 +404,7 @@ async function createWindow(): Promise<void> {
       preload: join(directory, 'preload.cjs'),
       nodeIntegration: false, contextIsolation: true, sandbox: true, webSecurity: true,
       backgroundThrottling: false,
-      additionalArguments: [`--garak-version=${app.getVersion()}`],
+      additionalArguments: [`--garak-version=${app.getVersion()}`, ...windowsUpdateArguments({ platform: process.platform, packaged: app.isPackaged, smokeTest: process.env.GARAK_DESKTOP_TEST_PROFILE != null })],
     },
   })
   window.once('ready-to-show', () => window?.show())

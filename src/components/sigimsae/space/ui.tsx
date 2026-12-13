@@ -325,7 +325,7 @@ export function EditorModal({ title, subtitle, icon, onClose, children }: { titl
     else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); (first as HTMLElement).focus() }
   }
   return createPortal(<div className="sx-overlay" onPointerDown={e => { if (e.target === e.currentTarget) closeRef.current() }}>
-    <div ref={panel} className="sx-modal" role="dialog" aria-modal="true" aria-labelledby={titleId} tabIndex={-1} onKeyDown={keyDown}>
+    <div ref={panel} className="sx-modal" role="dialog" aria-modal="true" data-audition-dialog="" aria-labelledby={titleId} tabIndex={-1} onKeyDown={keyDown}>
       <header className="sx-modal-head">
         {icon && <span className="sx-modal-icon"><Icon name={icon} size={16}/></span>}
         <div><strong id={titleId}>{title}</strong>{subtitle && <small>{subtitle}</small>}</div>

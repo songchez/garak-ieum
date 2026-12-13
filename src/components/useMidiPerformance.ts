@@ -4,7 +4,7 @@ import { KEYBOARD_SOURCE, acceptsMidi, liveMidiTrackIds, midiInputOf, midiRecord
 import { MidiTake, commitMidiTake, takeSpan, type MidiRecordMode, type MidiTakeResult, type RecordedNote } from '../core/midiRecording'
 import { MidiCaptureBuffer, capturePerformance } from '../core/midiCapture'
 import { DEFAULT_MUSICAL_TYPING, musicalTypingAction, musicalTypingNoteCode, type MusicalTypingState } from '../core/musicalTyping'
-import { shortcutScope } from '../core/input'
+import { musicalTypingSuppressed } from '../core/auditionDialog'
 import { SUSTAIN_CONTROLLER, isPedalDown } from '../core/sustain'
 import { recordingStartBeat } from '../core/recording'
 import { getMetronomePrefs } from '../core/metronome'
@@ -72,8 +72,7 @@ export function useMidiPerformance(options: MidiPerformanceOptions) {
     const down = (event: KeyboardEvent) => {
       const state = typingRef.current
       if (!state.enabled) return
-      const scope = shortcutScope(event.target)
-      if (scope === 'text' || scope === 'dialog' || scope === 'outside') return
+      if (musicalTypingSuppressed(event.target)) return
       const action = musicalTypingAction(event, state)
       if (!action) return
       // Musical typing owns these keys while it is on: no app shortcut, no button activation.

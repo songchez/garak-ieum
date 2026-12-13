@@ -57,6 +57,7 @@ import { InputRemapDialog } from './components/InputRemapDialog'
 import { ColorPalette } from './components/ColorPalette'
 import { HeaderConfigPopover } from './components/HeaderConfigPopover'
 import ContextMenu, { type ContextMenuItem } from './components/ContextMenu'
+import { transportDialogBlocks } from './core/auditionDialog'
 import { SHORTCUT_TABLE, ZOOM_COMMANDS, isShortcutSuppressed, isUnmodified, resolveProjectShortcut, resolveRoutedShortcut, shortcutEditorScope, shortcutLabel, shortcutPlatform, shortcutScope, type ProjectShortcut, type ShortcutEditScope, type ShortcutScope } from './core/input'
 import { bindTransportShortcuts, isTransportTextTarget } from './core/transportShortcuts'
 import { DEVICE_KEY_FACTOR, ZOOM_KEY_FACTOR, ZOOM_KEY_FACTOR_V, ZOOM_LIMITS, clampZoom, fitScale, loadZoom, saveZoom, zoomBy, type ZoomCommand, type ZoomHandle, type ZoomState } from './core/zoom'
@@ -67,6 +68,7 @@ import { ProjectSession } from './core/ProjectSession'
 import { HistoryGestureContext } from './core/historyGesture'
 import { createDawRequestHandler } from './automation/host'
 import { DawBridgeClient, type DawBridgeHandler } from './automation/bridgeClient'
+import { checkForUpdatesManually, updatesMenuAvailable } from './components/UpdateBanner'
 import { getDesktopBridge, isDesktopApp, openExportFolder, saveExport } from './platform/desktop'
 import { FREEZE_ASSET_PREFIX, freezeSignature, freezeStatus, unusedFreezeAssets } from './core/freeze'
 import { applyBounce, freezeRenderProject, planBounce, planStems, stemStartFrame, type BounceOptions, type StemOptions } from './core/renderPlan'
@@ -1584,7 +1586,7 @@ export default function App({projectId,navigating,navigationError,onHome,onNew,o
   useEffect(()=>bindTransportShortcuts(window,e=>{
     const input=e.target instanceof HTMLInputElement?e.target:null
     return {
-      modalOpen:navigating||!loaded||!!modal||!!document.querySelector('[aria-modal="true"],dialog[open]')||!!(e.target instanceof Element&&e.target.closest('[role="dialog"],dialog')),
+      modalOpen:navigating||!loaded||!!modal||transportDialogBlocks(e.target),
       textEditing:isTransportTextTarget(e.target),
       enabled:loaded&&!busy&&!audioApplyingRef.current,
       activateToggle:input&&!input.disabled&&(input.type==='checkbox'||input.type==='radio')?()=>input.click():undefined,
@@ -1684,11 +1686,15 @@ export default function App({projectId,navigating,navigationError,onHome,onNew,o
     {label:'설정…',icon:'settings',shortcut:shortcutText('openSettings')||undefined,onSelect:openAudioSettings},
     {label:bridgeState.status==='connected'?'AI 연결 · 연결됨':'AI 연결…',icon:'ai',onSelect:()=>setModal('mcp')},
   ]
-  const helpMenu=():ContextMenuItem[]=>[
-    {label:'단축키 도움말',icon:'keyboard',shortcut:shortcutText('help')||undefined,onSelect:()=>setModal('help')},
-    {type:'separator'},
-    {label:`${BRAND.name} 정보`,icon:'info',onSelect:()=>setModal('about')},
-  ]
+  const helpMenu=():ContextMenuItem[]=>{
+    const items:ContextMenuItem[]=[
+      {label:'단축키 도움말',icon:'keyboard',shortcut:shortcutText('help')||undefined,onSelect:()=>setModal('help')},
+      {type:'separator'},
+      {label:`${BRAND.name} 정보`,icon:'info',onSelect:()=>setModal('about')},
+    ]
+    if(updatesMenuAvailable())items.push({type:'separator'},{label:'업데이트 확인',icon:'refresh',onSelect:()=>{void checkForUpdatesManually()}})
+    return items
+  }
   // Window zoom and full screen belong to the native frame; the in-app 보기 menu reaches them over IPC.
   const windowView=getDesktopBridge()?.windowChrome?.view
   const viewMenuExtras=windowView?():ContextMenuItem[]=>{
