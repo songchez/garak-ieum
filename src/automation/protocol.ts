@@ -2,9 +2,11 @@
 export const BRIDGE_PROTOCOL_VERSION = 1 as const
 export const DEFAULT_BRIDGE_PORT = 47831
 export const DEFAULT_BRIDGE_URL = `ws://127.0.0.1:${DEFAULT_BRIDGE_PORT}/bridge`
+/** AI edits stay off until the connection dialog opts in. */
+export const DEFAULT_AI_EDITS_ALLOWED = false
 export const MAX_BRIDGE_MESSAGE_BYTES = 512 * 1024
 export const MAX_BRIDGE_REQUEST_MS = 30_000
-export const DAW_METHODS = ['get_state', 'get_catalog', 'get_capabilities', 'preview_edits', 'apply_edits', 'history'] as const
+export const DAW_METHODS = ['get_state', 'get_catalog', 'get_capabilities', 'lane_get', 'midi_export', 'preview_edits', 'apply_edits', 'history'] as const
 export type DawMethod = typeof DAW_METHODS[number]
 export type BridgeParams = Record<string, unknown>
 

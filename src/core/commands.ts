@@ -1,5 +1,6 @@
-import type { EffectType, TrackInput } from './types'
+import { QUANTIZE_VALUES, type ControllerKey, type EffectType, type TrackInput } from './types.js'
 import { EFFECT_TYPES } from '../devices/effects/registry.js'
+import { controllerSpec, isControllerKey } from './controllers.js'
 import { SIGIMSAE_VARIANTS, sigimsaeVariant } from './sigimsaeVariants.js'
 
 /** The browser and Node MCP server share this contract and the side-effect-free built-in registry. */
@@ -10,7 +11,8 @@ export const COMMAND_LIMITS = Object.freeze({
   minNoteBeats: 0.000001, minVolumeDb: -120, maxVolumeDb: 20 * Math.log10(2),
   // Region gain/fades/pitch/sustain mirror core/clipEnvelope.ts, devices/region-pitch/state.ts and core/sustain.ts.
   minClipGainDb: -60, maxAudioClipGainDb: 24, maxMidiClipGainDb: 20 * Math.log10(2), maxFadeSeconds: 3600,
-  maxRegionSemitones: 24, maxRegionCents: 50, maxSustainEvents: 8192,
+  maxRegionSemitones: 24, maxRegionCents: 50, maxSustainEvents: 8192, maxLanePoints: 8192, maxPedalPresses: 4096,
+  maxBendRangeSemitones: 48,
 })
 /** Region fade shapes (FadeCurve in core/types.ts). */
 export const COMMAND_FADE_CURVES = ['linear', 'equalPower', 'sCurve', 'exponential', 'logarithmic'] as const
@@ -36,6 +38,13 @@ export class DomainError extends Error {
 
 export interface NoteInput { pitch: number; start: number; duration: number; velocity: number }
 export interface MidiClipInput { name?: string; startBeat: number; lengthBeats: number; notes: NoteInput[] }
+export type LaneMode = 'replace' | 'merge' | 'replaceRange'
+export type LaneName = ControllerKey | 'cc64'
+export interface LanePoint { beat: number; value: number }
+export interface BeatRange { startBeat: number; endBeat: number }
+export interface PedalPress { startBeat: number; endBeat: number; depth?: number }
+export interface NoteFilter { pitchRange?: { min: number; max: number }; beatRange?: BeatRange }
+interface ClipTarget { clipId?: string; createdClipIndex?: number }
 export type DawCommand =
   | { type: 'track.create'; kind: 'instrument' | 'audio'; instrument?: string; name?: string; initialClip?: MidiClipInput }
   | { type: 'track.rename'; trackId: string; name: string }
@@ -58,6 +67,14 @@ export type DawCommand =
   | { type: 'clip.setFades'; clipId: string; fadeInSeconds?: number; fadeOutSeconds?: number; fadeInCurve?: CommandFadeCurve; fadeOutCurve?: CommandFadeCurve }
   | { type: 'clip.setPitch'; clipId: string; semitones: number; cents?: number; mode?: 'keep' | 'varispeed'; formant?: boolean }
   | { type: 'clip.setSustain'; clipId: string; events: { beat: number; value: number }[] }
+  | ({ type: 'lane.set'; lane: LaneName; mode: LaneMode; points: LanePoint[]; range?: BeatRange } & ClipTarget)
+  | ({ type: 'lane.delete'; lane: LaneName; range?: BeatRange } & ClipTarget)
+  | ({ type: 'lane.pedal'; presses?: PedalPress[]; pattern?: 'perBar' | 'perChord'; mode?: LaneMode; range?: BeatRange } & ClipTarget)
+  | ({ type: 'clip.setBendRange'; semitones: number } & ClipTarget)
+  | ({ type: 'note.add'; notes: NoteInput[] } & ClipTarget)
+  | ({ type: 'note.update'; noteId: string; pitch?: number; start?: number; duration?: number; velocity?: number } & ClipTarget)
+  | ({ type: 'note.delete'; noteIds?: string[]; filter?: NoteFilter } & ClipTarget)
+  | ({ type: 'clip.setQuantize'; grid: number; swing?: number; strength?: number } & ClipTarget)
   | { type: 'effect.add'; trackId: string; effectType: EffectType; params?: Record<string, number>; variantId?: string }
   | { type: 'effect.setParam'; trackId: string; deviceId: string; paramId: string; value: number }
   | { type: 'effect.remove'; trackId: string; deviceId: string }
@@ -117,11 +134,23 @@ const fadeSchema: JsonSchema = { type: 'number', minimum: 0, maximum: COMMAND_LI
 const fadeCurveSchema: JsonSchema = { type: 'string', enum: [...COMMAND_FADE_CURVES] }
 const effectTypes = EFFECT_TYPES
 const objectSchema = (properties: Record<string, JsonSchema>, required = Object.keys(properties)): JsonSchema => ({ type: 'object', properties, required, additionalProperties: false })
-const noteSchema = objectSchema({
-  pitch: { type: 'integer', minimum: 0, maximum: 127 }, start: beatSchema,
-  duration: { type: 'number', minimum: COMMAND_LIMITS.minNoteBeats, maximum: COMMAND_LIMITS.maxBeat },
-  velocity: { type: 'number', minimum: 0, maximum: 1, description: 'Normalized note velocity, not MIDI 1–127.' },
-})
+const noteSchema: JsonSchema = {
+  type: 'object', additionalProperties: false,
+  properties: {
+    pitch: { type: 'integer', minimum: 0, maximum: 127 }, start: beatSchema,
+    duration: { type: 'number', minimum: COMMAND_LIMITS.minNoteBeats, maximum: COMMAND_LIMITS.maxBeat },
+    velocity: { type: 'number', minimum: 0, maximum: 1, description: 'Normalized note velocity, not MIDI 1–127.' },
+    velocityMidi: { type: 'integer', minimum: 1, maximum: 127, description: 'MIDI velocity 1–127. Stored as velocityMidi/127. Do not also send a conflicting velocity.' },
+  },
+  required: ['pitch', 'start', 'duration'],
+  anyOf: [{ required: ['velocity'] }, { required: ['velocityMidi'] }],
+}
+const rangeSchema = objectSchema({ startBeat: beatSchema, endBeat: beatSchema })
+const lanePointSchema = objectSchema({ beat: beatSchema, value: { type: 'integer', minimum: -8192, maximum: 8191 } })
+const laneNameSchema: JsonSchema = { type: 'string', pattern: '^(cc(0|[1-9]\\d?|1[01]\\d|12[0-7])|pitchBend|aftertouch|program)$', description: 'cc64 is the sustain pedal. Other ccN values, pitchBend, aftertouch, and program are controller lanes.' }
+const createdClipSchema: JsonSchema = { type: 'integer', minimum: 0, maximum: COMMAND_LIMITS.maxCreatedClips - 1, description: 'Zero-based index of a clip created earlier in this same request (track.create initialClip, clip.addMidi, or clip.repeat). Use instead of clipId.' }
+const laneModeSchema: JsonSchema = { type: 'string', enum: ['replace', 'merge', 'replaceRange'] }
+const clipTarget = { clipId: idSchema, createdClipIndex: createdClipSchema }
 const clipProperties: Record<string, JsonSchema> = {
   name: nameSchema, startBeat: beatSchema,
   lengthBeats: { type: 'number', minimum: COMMAND_LIMITS.minClipBeats, maximum: COMMAND_LIMITS.maxBeat },
@@ -167,9 +196,52 @@ export const COMMAND_METADATA = [
     clipId: idSchema, semitones: { type: 'integer', minimum: -COMMAND_LIMITS.maxRegionSemitones, maximum: COMMAND_LIMITS.maxRegionSemitones },
     cents: { type: 'integer', minimum: -COMMAND_LIMITS.maxRegionCents, maximum: COMMAND_LIMITS.maxRegionCents }, mode: { type: 'string', enum: ['keep', 'varispeed'] }, formant: boolSchema,
   }, ['clipId', 'semitones']),
-  descriptor('clip.setSustain', 'MIDI regions only: replace the sustain pedal (CC64) lane. beat uses the same source beats as stored note starts; value 0-127, 64 or more = pedal down. An empty list removes the pedal.', {
+  descriptor('clip.setSustain', 'MIDI regions only: replace the sustain pedal (CC64) lane. beat uses the same source beats as stored note starts; value 0-127, 64 or more = pedal down. An empty list removes the pedal. lane.set with lane cc64 is the same operation and also supports merge and replaceRange.', {
     clipId: idSchema, events: { type: 'array', maxItems: COMMAND_LIMITS.maxSustainEvents, items: objectSchema({ beat: beatSchema, value: { type: 'integer', minimum: 0, maximum: 127 } }) },
   }),
+  descriptor('lane.set', 'MIDI regions only: edit one controller lane. lane cc64 is the sustain pedal (same storage as clip.setSustain). mode replace writes the whole lane, merge keeps existing points and lets these win on the same beat, replaceRange rewrites only range. Values are integers in the lane range (CC/aftertouch/program 0–127, pitch bend −8192–8191).', {
+    ...clipTarget, lane: laneNameSchema, mode: laneModeSchema,
+    points: { type: 'array', maxItems: COMMAND_LIMITS.maxLanePoints, items: lanePointSchema },
+    range: rangeSchema,
+  }, ['lane', 'mode', 'points']),
+  descriptor('lane.delete', 'MIDI regions only: clear one controller lane, or only the points inside range. lane cc64 clears the sustain pedal.', {
+    ...clipTarget, lane: laneNameSchema, range: rangeSchema,
+  }, ['lane']),
+  descriptor('lane.pedal', 'MIDI regions only: write the sustain pedal from presses or from a pattern. presses are { startBeat, endBeat, depth? } in source beats (depth 0–127, default 127). pattern perBar holds each bar in the clip or range; perChord holds notes that start within 1/64 beat. mode defaults to replace.', {
+    ...clipTarget,
+    presses: { type: 'array', maxItems: COMMAND_LIMITS.maxPedalPresses, items: objectSchema({
+      startBeat: beatSchema, endBeat: beatSchema, depth: { type: 'integer', minimum: 0, maximum: 127 },
+    }, ['startBeat', 'endBeat']) },
+    pattern: { type: 'string', enum: ['perBar', 'perChord'] },
+    mode: laneModeSchema, range: rangeSchema,
+  }, []),
+  descriptor('clip.setBendRange', 'MIDI regions only: pitch-bend range in semitones, 0–48. 2 is the default and is stored by omitting the field.', {
+    ...clipTarget, semitones: { type: 'integer', minimum: 0, maximum: COMMAND_LIMITS.maxBendRangeSemitones },
+  }, ['semitones']),
+  descriptor('note.add', 'MIDI regions only: append notes. velocity is normalized 0–1; velocityMidi 1–127 is converted as n/127. The note must end inside the clip. One command may add many notes and still counts as one undo step.', {
+    ...clipTarget, notes: { type: 'array', minItems: 1, maxItems: COMMAND_LIMITS.maxNotesPerClip, items: noteSchema },
+  }, ['notes']),
+  descriptor('note.update', 'MIDI regions only: change one note by noteId. Give at least one of pitch, start, duration, velocity, or velocityMidi. Omitted fields stay as they are.', {
+    ...clipTarget, noteId: idSchema,
+    pitch: { type: 'integer', minimum: 0, maximum: 127 }, start: beatSchema,
+    duration: { type: 'number', minimum: COMMAND_LIMITS.minNoteBeats, maximum: COMMAND_LIMITS.maxBeat },
+    velocity: { type: 'number', minimum: 0, maximum: 1 },
+    velocityMidi: { type: 'integer', minimum: 1, maximum: 127 },
+  }, ['noteId']),
+  descriptor('note.delete', 'MIDI regions only: delete notes by noteIds, by filter, or by both (intersection). filter.pitchRange is inclusive. filter.beatRange matches note starts in [startBeat, endBeat). An empty filter deletes every note. Unknown note ids reject the whole command.', {
+    ...clipTarget,
+    noteIds: { type: 'array', minItems: 1, maxItems: COMMAND_LIMITS.maxNotesPerClip, items: idSchema },
+    filter: objectSchema({
+      pitchRange: objectSchema({ min: { type: 'integer', minimum: 0, maximum: 127 }, max: { type: 'integer', minimum: 0, maximum: 127 } }),
+      beatRange: rangeSchema,
+    }, []),
+  }, []),
+  descriptor('clip.setQuantize', 'MIDI regions only: non-destructive playback quantize. grid 0 turns it off; other grids are the project quantize list (quarter-note beats, including triplets). swing 0–100 (50 = straight) and strength 0–100 (100 = full). Stored notes are not moved.', {
+    ...clipTarget,
+    grid: { type: 'number', minimum: 0, maximum: 4, description: '0 or one of the playback quantize grids in beats.' },
+    swing: { type: 'number', minimum: 0, maximum: 100 },
+    strength: { type: 'number', minimum: 0, maximum: 100 },
+  }, ['grid']),
   descriptor('effect.add', 'Append a built-in insert effect (시김새). variantId (get_catalog effects[].variants) starts from a named library preset of that effect and shows its name; params then override. Unknown parameter names or values outside the catalog are rejected.', { trackId: idSchema, effectType: { type: 'string', enum: effectTypes }, params: { type: 'object', additionalProperties: { type: 'number' }, maxProperties: 32 }, variantId: { type: 'string', enum: SIGIMSAE_VARIANTS.map(variant => variant.id) } }, ['trackId', 'effectType']),
   descriptor('effect.setParam', 'Set one parameter using its native catalog unit, not a normalized knob value.', { trackId: idSchema, deviceId: idSchema, paramId: idSchema, value: { type: 'number' } }),
   descriptor('effect.remove', 'Remove the explicit insert effect.', { trackId: idSchema, deviceId: idSchema }),
@@ -186,7 +258,7 @@ export const COMMAND_REQUEST_SCHEMA = objectSchema({
   commands: { type: 'array', minItems: 1, maxItems: COMMAND_LIMITS.maxCommands, items: { oneOf: COMMAND_METADATA.map(item => item.inputSchema) } },
 }, ['projectId', 'expectedRevision', 'operationId', 'commands'])
 export const HISTORY_REQUEST_SCHEMA = objectSchema({ ...identityProperties, action: { type: 'string', enum: ['undo', 'redo'] } })
-export const COMMAND_UNSUPPORTED = ['transport', 'recording', 'audioDeviceMutation', 'automation', 'tempoMap', 'timeSignature', 'audioRendering', 'audioAnalysis', 'midiFileIO', 'codeEvaluation'] as const
+export const COMMAND_UNSUPPORTED = ['transport', 'recording', 'audioDeviceMutation', 'automation', 'tempoMap', 'timeSignature', 'audioRendering', 'audioAnalysis', 'codeEvaluation'] as const
 
 function fail(path: string, message: string): never { throw new DomainError('INVALID_ARGUMENT', `${path}: ${message}`, { path }) }
 function record(value: unknown, path: string, fields?: readonly string[]): Record<string, unknown> {
@@ -210,22 +282,70 @@ function numeric(value: unknown, path: string, min: number, max: number, integer
 }
 function boolean(value: unknown, path: string): boolean { if (typeof value !== 'boolean') fail(path, 'must be a boolean'); return value }
 
+function resolveVelocity(velocity: unknown, velocityMidi: unknown, path: string): number {
+  if (velocity === undefined && velocityMidi === undefined) fail(path, 'velocity (0–1) or velocityMidi (1–127) is required')
+  const midi = velocityMidi === undefined ? undefined : numeric(velocityMidi, `${path}.velocityMidi`, 1, 127, true)
+  const norm = velocity === undefined ? undefined : numeric(velocity, `${path}.velocity`, 0, 1)
+  if (midi !== undefined && norm !== undefined && Math.abs(midi / 127 - norm) > 0.5 / 127 + 1e-9) fail(path, 'velocity and velocityMidi disagree')
+  return midi !== undefined ? midi / 127 : norm!
+}
+
+function parseNote(value: unknown, path: string, lengthBeats?: number): NoteInput {
+  const n = record(value, path, ['pitch', 'start', 'duration', 'velocity', 'velocityMidi'])
+  const note: NoteInput = {
+    pitch: numeric(n.pitch, `${path}.pitch`, 0, 127, true),
+    start: numeric(n.start, `${path}.start`, 0, COMMAND_LIMITS.maxBeat),
+    duration: numeric(n.duration, `${path}.duration`, COMMAND_LIMITS.minNoteBeats, COMMAND_LIMITS.maxBeat),
+    velocity: resolveVelocity(n.velocity, n.velocityMidi, path),
+  }
+  if (lengthBeats !== undefined && note.start + note.duration > lengthBeats + 1e-9) fail(path, 'note end must be inside the clip')
+  return note
+}
+
+function parseLaneName(value: unknown, path: string): LaneName {
+  const lane = string(value, path, 16)
+  if (lane === 'cc64') return lane
+  if (!isControllerKey(lane)) fail(path, 'must be cc64, cc0–cc127 except cc64, pitchBend, aftertouch, or program')
+  return lane
+}
+
+function parseLanePoint(value: unknown, path: string, lane: LaneName): LanePoint {
+  const point = record(value, path, ['beat', 'value'])
+  const beat = numeric(point.beat, `${path}.beat`, 0, COMMAND_LIMITS.maxBeat)
+  const spec = lane === 'cc64' ? { min: 0, max: 127 } : controllerSpec(lane)
+  return { beat, value: numeric(point.value, `${path}.value`, spec.min, spec.max, true) }
+}
+
+function parseRange(value: unknown, path: string): BeatRange {
+  const range = record(value, path, ['startBeat', 'endBeat'])
+  const startBeat = numeric(range.startBeat, `${path}.startBeat`, 0, COMMAND_LIMITS.maxBeat)
+  const endBeat = numeric(range.endBeat, `${path}.endBeat`, 0, COMMAND_LIMITS.maxBeat)
+  if (!(endBeat > startBeat)) fail(path, 'endBeat must be greater than startBeat')
+  return { startBeat, endBeat }
+}
+
+function parseClipTarget(c: Record<string, unknown>, path: string): ClipTarget {
+  const hasId = c.clipId !== undefined
+  const hasCreated = c.createdClipIndex !== undefined
+  if (hasId === hasCreated) fail(path, 'give exactly one of clipId or createdClipIndex')
+  if (hasCreated) return { createdClipIndex: numeric(c.createdClipIndex, `${path}.createdClipIndex`, 0, COMMAND_LIMITS.maxCreatedClips - 1, true) }
+  return { clipId: string(c.clipId, `${path}.clipId`) }
+}
+
+function parseQuantizeGrid(value: unknown, path: string): number {
+  const grid = numeric(value, path, 0, 4)
+  const match = QUANTIZE_VALUES.find(item => Math.abs(item - grid) <= 1e-6)
+  if (match === undefined) fail(path, 'must be 0 or one of the playback quantize grids')
+  return match
+}
+
 function parseMidiClip(value: unknown, path: string, fields = ['name', 'startBeat', 'lengthBeats', 'notes']): MidiClipInput {
   const c = record(value, path, fields)
   const lengthBeats = numeric(c.lengthBeats, `${path}.lengthBeats`, COMMAND_LIMITS.minClipBeats, COMMAND_LIMITS.maxBeat)
   const startBeat = numeric(c.startBeat, `${path}.startBeat`, 0, COMMAND_LIMITS.maxBeat)
   if (startBeat + lengthBeats > COMMAND_LIMITS.maxBeat) fail(path, 'clip end exceeds the project position limit')
   if (!Array.isArray(c.notes) || c.notes.length > COMMAND_LIMITS.maxNotesPerClip) fail(`${path}.notes`, `must be an array of at most ${COMMAND_LIMITS.maxNotesPerClip} notes`)
-  const notes = c.notes.map((value, index): NoteInput => {
-    const p = `${path}.notes[${index}]`, n = record(value, p, ['pitch', 'start', 'duration', 'velocity'])
-    const note = {
-      pitch: numeric(n.pitch, `${p}.pitch`, 0, 127, true), start: numeric(n.start, `${p}.start`, 0, COMMAND_LIMITS.maxBeat),
-      duration: numeric(n.duration, `${p}.duration`, COMMAND_LIMITS.minNoteBeats, COMMAND_LIMITS.maxBeat),
-      velocity: numeric(n.velocity, `${p}.velocity`, 0, 1),
-    }
-    if (note.start + note.duration > lengthBeats + 1e-9) fail(p, 'note end must be inside the clip')
-    return note
-  })
+  const notes = c.notes.map((item, index) => parseNote(item, `${path}.notes[${index}]`, lengthBeats))
   return { startBeat, lengthBeats, notes, ...(c.name === undefined ? {} : { name: string(c.name, `${path}.name`, 512, true) }) }
 }
 
@@ -302,6 +422,91 @@ export function parseCommand(value: unknown, index = 0): DawCommand {
       })
       return { type: c.type, clipId: clipId(), events }
     }
+    case 'lane.set': {
+      const lane = parseLaneName(c.lane, `${path}.lane`)
+      if (c.mode !== 'replace' && c.mode !== 'merge' && c.mode !== 'replaceRange') fail(`${path}.mode`, 'must be replace, merge, or replaceRange')
+      if (!Array.isArray(c.points) || c.points.length > COMMAND_LIMITS.maxLanePoints) fail(`${path}.points`, `must be an array of at most ${COMMAND_LIMITS.maxLanePoints} points`)
+      const points = c.points.map((item, index) => parseLanePoint(item, `${path}.points[${index}]`, lane))
+      const range = c.range === undefined ? undefined : parseRange(c.range, `${path}.range`)
+      if (c.mode === 'replaceRange' && !range) fail(`${path}.range`, 'replaceRange requires range')
+      return { type: c.type, ...parseClipTarget(c, path), lane, mode: c.mode, points, ...(range ? { range } : {}) }
+    }
+    case 'lane.delete': {
+      const lane = parseLaneName(c.lane, `${path}.lane`)
+      const range = c.range === undefined ? undefined : parseRange(c.range, `${path}.range`)
+      return { type: c.type, ...parseClipTarget(c, path), lane, ...(range ? { range } : {}) }
+    }
+    case 'lane.pedal': {
+      const hasPresses = c.presses !== undefined
+      const hasPattern = c.pattern !== undefined
+      if (hasPresses === hasPattern) fail(path, 'give exactly one of presses or pattern')
+      if (c.mode !== undefined && c.mode !== 'replace' && c.mode !== 'merge' && c.mode !== 'replaceRange') fail(`${path}.mode`, 'must be replace, merge, or replaceRange')
+      if (c.mode === 'replaceRange' && c.range === undefined) fail(`${path}.range`, 'replaceRange requires range')
+      const range = c.range === undefined ? undefined : parseRange(c.range, `${path}.range`)
+      let presses: PedalPress[] | undefined
+      let pattern: 'perBar' | 'perChord' | undefined
+      if (hasPresses) {
+        if (!Array.isArray(c.presses) || !c.presses.length || c.presses.length > COMMAND_LIMITS.maxPedalPresses) fail(`${path}.presses`, `must contain 1–${COMMAND_LIMITS.maxPedalPresses} presses`)
+        presses = c.presses.map((item, index) => {
+          const press = record(item, `${path}.presses[${index}]`, ['startBeat', 'endBeat', 'depth'])
+          const startBeat = numeric(press.startBeat, `${path}.presses[${index}].startBeat`, 0, COMMAND_LIMITS.maxBeat)
+          const endBeat = numeric(press.endBeat, `${path}.presses[${index}].endBeat`, 0, COMMAND_LIMITS.maxBeat)
+          if (!(endBeat > startBeat)) fail(`${path}.presses[${index}]`, 'endBeat must be greater than startBeat')
+          const depth = press.depth === undefined ? undefined : numeric(press.depth, `${path}.presses[${index}].depth`, 0, 127, true)
+          return { startBeat, endBeat, ...(depth === undefined ? {} : { depth }) }
+        })
+      } else {
+        if (c.pattern !== 'perBar' && c.pattern !== 'perChord') fail(`${path}.pattern`, 'must be perBar or perChord')
+        pattern = c.pattern
+      }
+      return { type: c.type, ...parseClipTarget(c, path), ...(presses ? { presses } : {}), ...(pattern ? { pattern } : {}), ...(c.mode === undefined ? {} : { mode: c.mode }), ...(range ? { range } : {}) }
+    }
+    case 'clip.setBendRange': return { type: c.type, ...parseClipTarget(c, path), semitones: numeric(c.semitones, `${path}.semitones`, 0, COMMAND_LIMITS.maxBendRangeSemitones, true) }
+    case 'note.add': {
+      if (!Array.isArray(c.notes) || !c.notes.length || c.notes.length > COMMAND_LIMITS.maxNotesPerClip) fail(`${path}.notes`, `must contain 1–${COMMAND_LIMITS.maxNotesPerClip} notes`)
+      return { type: c.type, ...parseClipTarget(c, path), notes: c.notes.map((item, index) => parseNote(item, `${path}.notes[${index}]`)) }
+    }
+    case 'note.update': {
+      const patch: { pitch?: number; start?: number; duration?: number; velocity?: number } = {}
+      if (c.pitch !== undefined) patch.pitch = numeric(c.pitch, `${path}.pitch`, 0, 127, true)
+      if (c.start !== undefined) patch.start = numeric(c.start, `${path}.start`, 0, COMMAND_LIMITS.maxBeat)
+      if (c.duration !== undefined) patch.duration = numeric(c.duration, `${path}.duration`, COMMAND_LIMITS.minNoteBeats, COMMAND_LIMITS.maxBeat)
+      if (c.velocity !== undefined || c.velocityMidi !== undefined) patch.velocity = resolveVelocity(c.velocity, c.velocityMidi, path)
+      if (!Object.keys(patch).length) fail(path, 'change at least one of pitch, start, duration, velocity, or velocityMidi')
+      return { type: c.type, ...parseClipTarget(c, path), noteId: string(c.noteId, `${path}.noteId`), ...patch }
+    }
+    case 'note.delete': {
+      if (c.noteIds === undefined && c.filter === undefined) fail(path, 'give noteIds or filter')
+      let noteIds: string[] | undefined
+      if (c.noteIds !== undefined) {
+        if (!Array.isArray(c.noteIds) || !c.noteIds.length || c.noteIds.length > COMMAND_LIMITS.maxNotesPerClip) fail(`${path}.noteIds`, `must contain 1–${COMMAND_LIMITS.maxNotesPerClip} ids`)
+        noteIds = c.noteIds.map((item, index) => string(item, `${path}.noteIds[${index}]`))
+        if (new Set(noteIds).size !== noteIds.length) fail(`${path}.noteIds`, 'ids must be unique')
+      }
+      let filter: NoteFilter | undefined
+      if (c.filter !== undefined) {
+        const source = record(c.filter, `${path}.filter`, ['pitchRange', 'beatRange'])
+        if (source.pitchRange === undefined && source.beatRange === undefined) filter = {}
+        else {
+          let pitchRange: NoteFilter['pitchRange']
+          if (source.pitchRange !== undefined) {
+            const pitch = record(source.pitchRange, `${path}.filter.pitchRange`, ['min', 'max'])
+            const min = numeric(pitch.min, `${path}.filter.pitchRange.min`, 0, 127, true)
+            const max = numeric(pitch.max, `${path}.filter.pitchRange.max`, 0, 127, true)
+            if (max < min) fail(`${path}.filter.pitchRange`, 'max must be greater than or equal to min')
+            pitchRange = { min, max }
+          }
+          filter = { ...(pitchRange ? { pitchRange } : {}), ...(source.beatRange === undefined ? {} : { beatRange: parseRange(source.beatRange, `${path}.filter.beatRange`) }) }
+        }
+      }
+      return { type: c.type, ...parseClipTarget(c, path), ...(noteIds ? { noteIds } : {}), ...(filter ? { filter } : {}) }
+    }
+    case 'clip.setQuantize': {
+      const grid = parseQuantizeGrid(c.grid, `${path}.grid`)
+      const swing = c.swing === undefined ? undefined : numeric(c.swing, `${path}.swing`, 0, 100)
+      const strength = c.strength === undefined ? undefined : numeric(c.strength, `${path}.strength`, 0, 100)
+      return { type: c.type, ...parseClipTarget(c, path), grid, ...(swing === undefined ? {} : { swing }), ...(strength === undefined ? {} : { strength }) }
+    }
     case 'effect.add': {
       if (!effectTypes.includes(c.effectType as EffectType)) fail(`${path}.effectType`, 'unknown built-in effect')
       let params: Record<string, number> | undefined
@@ -342,7 +547,7 @@ export function parseCommandRequest(value: unknown): CommandRequest {
   let inputNotes = 0
   const commands = request.commands.map((value, index) => {
     const command = parseCommand(value, index)
-    inputNotes += command.type === 'clip.addMidi' ? command.notes.length : command.type === 'track.create' ? command.initialClip?.notes.length ?? 0 : 0
+    inputNotes += command.type === 'clip.addMidi' ? command.notes.length : command.type === 'track.create' ? command.initialClip?.notes.length ?? 0 : command.type === 'note.add' ? command.notes.length : 0
     if (inputNotes > COMMAND_LIMITS.maxCreatedNotes) throw new DomainError('LIMIT_EXCEEDED', '한 번의 요청에 포함할 수 있는 음표 수를 초과했습니다.', { kind: 'notes', actual: inputNotes, limit: COMMAND_LIMITS.maxCreatedNotes, commandIndex: index })
     return command
   })

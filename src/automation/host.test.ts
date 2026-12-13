@@ -116,6 +116,27 @@ describe('DAW host bounded reads', () => {
     } })
   })
 
+  it('summarizes sustain and controller lanes, then exports the same clip as MIDI bytes', () => {
+    const { handler, session, request } = setup()
+    session.execute(request([
+      { type: 'clip.setSustain', clipId: 'phrase', events: [{ beat: 0, value: 127 }, { beat: 1, value: 0 }] },
+      { type: 'lane.set', clipId: 'phrase', lane: 'cc11', mode: 'replace', points: [{ beat: 0, value: 90 }, { beat: 2, value: 20 }] },
+    ]))
+    const summary = handler('get_state', { clipId: 'phrase', noteLimit: 1 }) as { clip: { sustain: unknown; controllers: unknown } }
+    expect(summary.clip.sustain).toEqual({ count: 2, firstBeat: 0, lastBeat: 1, min: 0, max: 127, pressCount: 1 })
+    expect(summary.clip.controllers).toEqual({ cc11: { count: 2, firstBeat: 0, lastBeat: 2, min: 20, max: 90 } })
+    expect(Array.isArray(summary.clip.sustain)).toBe(false)
+    const full = handler('get_state', { clipId: 'phrase', noteLimit: 1, laneDetail: 'full' }) as { clip: { sustain: unknown } }
+    expect(full.clip.sustain).toEqual([{ beat: 0, value: 127 }, { beat: 1, value: 0 }])
+    const lanes = handler('lane_get', { clipId: 'phrase', lanes: ['cc11'], maxPoints: 1 }) as { lanes: Record<string, unknown>[] }
+    expect(lanes.lanes[0]).toMatchObject({ lane: 'cc11', count: 2, truncated: true, returned: 1, points: [{ beat: 0, value: 90 }] })
+    const exported = handler('midi_export', { clipIds: ['phrase'] }) as { trackCount: number; noteCount: number; byteSize: number; base64: string }
+    expect(exported).toMatchObject({ trackCount: 1, noteCount: 513 })
+    expect(exported.byteSize).toBeGreaterThan(32)
+    expect(exported.base64.length).toBeGreaterThan(32)
+    expect(() => handler('midi_export', { trackIds: ['missing'] })).toThrow(expect.objectContaining({ code: 'NOT_FOUND' }))
+  })
+
   it.each([
     [{ projectId: 'other' }, 'PROJECT_MISMATCH'],
     [{ trackId: 'missing' }, 'NOT_FOUND'],
@@ -130,6 +151,7 @@ describe('DAW host bounded reads', () => {
     [{ trackOffset: -1 }, 'INVALID_REQUEST'],
     [{ trackId: '' }, 'INVALID_REQUEST'],
     [{ arbitrary: true }, 'INVALID_REQUEST'],
+    [{ laneDetail: 'full' }, 'INVALID_REQUEST'],
   ] as [BridgeParams, string][])('rejects invalid query %j', (params, code) => {
     expect(() => setup().handler('get_state', params)).toThrow(expect.objectContaining({ code }))
   })
@@ -143,7 +165,8 @@ describe('DAW host bounded reads', () => {
     expect(handler('get_catalog', { kind: 'instruments' })).not.toHaveProperty('effects')
     expect(() => handler('get_catalog', { kind: ['effects'] })).toThrow(expect.objectContaining({ code: 'INVALID_REQUEST' }))
     const capabilities = handler('get_capabilities', {})
-    expect(capabilities).toMatchObject({ units: { pitch: expect.stringContaining('C3=60') }, unsupported: expect.arrayContaining(['composition-language execution', 'transport control']), commands: expect.arrayContaining([expect.objectContaining({ type: 'clip.addMidi' })]) })
+    expect(capabilities).toMatchObject({ units: { pitch: expect.stringContaining('C3=60') }, unsupported: expect.arrayContaining(['composition-language execution', 'transport control']), commandCount: 33, commands: expect.arrayContaining([expect.objectContaining({ type: 'note.add' }), expect.objectContaining({ type: 'lane.set' })]) })
+    expect((capabilities as { unsupportedCommands: string[] }).unsupportedCommands).not.toContain('midiFileIO')
     expect(() => handler('get_capabilities', { unexpected: true })).toThrow(expect.objectContaining({ code: 'INVALID_REQUEST' }))
     expect(() => handler('not_real' as DawMethod, {})).toThrow(expect.objectContaining({ code: 'METHOD_NOT_SUPPORTED' }))
   })

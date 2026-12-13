@@ -88,8 +88,8 @@
 | 프로젝트 레이트 | 44.1/48/88.2/96/176.4/192kHz를 `Project.sampleRate`에 저장하며 실시간 엔진·WAV·Undo/Redo에 연결합니다. 새 프로젝트와 필드가 없는 이전 파일은 48kHz입니다. |
 | 저장·출력 | IndexedDB ID별 자동 저장·요약 목록·기존 latest 보존 이전, 원본 오디오와 프로젝트 레이트를 포함한 `.garak` 왕복, 스테레오 PCM 16-bit WAV. 생성·가져오기는 새 ID로 저장 후 이동합니다. 장치 설정은 별도 `localStorage`, 프로젝트 형식은 v6이며 v1–4는 4/4로 정규화하고 v5의 박자표는 유지합니다. VST3 상태와 승인 카탈로그 ID를 보존합니다. 박자표와 4분음표 단위 마디 길이를 저장합니다. 비파괴 소스 오프셋·수동 반복 길이를 보존합니다. 피치 분석·편집 명세와 원본/렌더 자산도 함께 보관합니다. |
 | 이력·보기 상태 | 작업명과 명시적 제스처 경계를 갖는 프로젝트 Undo/Redo, arm/monitor는 현재 라이브 상태를 유지합니다. 영역별 줌·헤더 구성·패널 상태·트랙별 높이는 프로젝트 편집 이력과 분리합니다. |
-| AI 연결 | 로고 → AI 연결, 토큰으로 명시적 연결·해제, 읽기 전용/편집 허용. 공통 `ProjectSession`과 실제 브라우저 응답을 사용하는 로컬 stdio MCP입니다. |
-| AI 편집 | 7개 도구, 트랙·리전·기본 믹싱 19개 명령. 범위를 제한한 상태·선택·카탈로그 조회, 미리 보기, 원자적 편집, revision 충돌·재시도 보호, Undo/Redo. [MCP 안내](MCP.md). |
+| AI 연결 | 로고 → AI 연결, 토큰으로 명시적 연결·해제. **AI 편집 허용은 기본 꺼짐.** 설정 JSON 복사. 공통 `ProjectSession`과 실제 브라우저 응답을 사용하는 로컬 stdio MCP입니다. |
+| AI 편집 | 11개 도구, 33개 명령. 트랙·리전·믹싱·음표(`note.add`/`update`/`delete`)·컨트롤러 레인(`lane.set`/`delete`/`pedal`, `clip.setBendRange`)·비파괴 퀀타이즈(`clip.setQuantize`). `midi_export`/`midi_inspect`/`midi_import`는 `GARAK_MCP_FILE_ROOTS` 안에서만 `.mid`를 다룹니다. 미리 보기, 원자적 편집, revision·operationId, Undo/Redo. [MCP 안내](MCP.md). |
 
 단축키의 정확한 플랫폼별 키와 범위는 [SHORTCUTS](SHORTCUTS.md)를 봅니다. 표의 `연결됨`은 소스의 명령 처리 연결을 뜻하며 모든 OS·하드웨어에서 실측했다는 뜻은 아닙니다.
 

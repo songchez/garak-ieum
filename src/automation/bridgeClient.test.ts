@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { DawBridgeClient, type DawBridgeHandler } from './bridgeClient'
-import { DEFAULT_BRIDGE_URL, validateBridgeUrl } from './protocol'
+import { DEFAULT_AI_EDITS_ALLOWED, DEFAULT_BRIDGE_URL, validateBridgeUrl } from './protocol'
 
 class FakeSocket {
   static OPEN = 1
@@ -45,6 +45,7 @@ describe('DawBridgeClient admission and pairing', () => {
     }
     expect(FakeSocket.instances).toHaveLength(0)
     expect(validateBridgeUrl(DEFAULT_BRIDGE_URL)).toBe(DEFAULT_BRIDGE_URL)
+    expect(DEFAULT_AI_EDITS_ALLOWED).toBe(false)
   })
 
   it('sends the token only in the auth frame and waits for the ready acknowledgement', () => {

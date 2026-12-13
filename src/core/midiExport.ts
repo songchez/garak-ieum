@@ -1,7 +1,9 @@
 import { instrumentDef, isInstrumentId } from './instruments'
 import { clipOccurrences, isTrackEnabled, playbackControllers, playbackNotes, playbackSustain, type PlaybackController } from './playback'
 import { DEFAULT_BEND_RANGE, bendRangeOf, controllerNumber } from './controllers'
-import type { Project, Track } from './types'
+import { DomainError } from './commands'
+import { MIN_CLIP_BEATS, trimClipStart } from './project'
+import type { Clip, Project, Track } from './types'
 import { tempoMapOf, tempoStepsForExport } from './tempoMap'
 import { meterEventsForExport, meterMapOf } from './meterMap'
 
@@ -89,4 +91,98 @@ export function writeMidiFile(project: Project, tracks: readonly Track[] = proje
   if (chunks.length === 1) throw new Error('내보낼 MIDI 리전이 없습니다.')
   const header = chunk('MThd', [0, 1, (chunks.length >> 8) & 255, chunks.length & 255, (MIDI_EXPORT_PPQ >> 8) & 255, MIDI_EXPORT_PPQ & 255])
   return new Uint8Array([...header, ...chunks.flat()])
+}
+
+/** Bridge responses must stay under the 512 KiB loopback limit after base64 expansion. */
+export const MAX_MIDI_EXPORT_BRIDGE_BYTES = 300_000
+
+export interface MidiExportSelection {
+  trackIds?: readonly string[]
+  clipIds?: readonly string[]
+  range?: { startBeat: number; endBeat: number }
+}
+
+function uniqueIds(ids: readonly string[] | undefined, label: string): string[] | undefined {
+  if (!ids) return undefined
+  if (!ids.length || ids.length > 512) throw new DomainError('INVALID_ARGUMENT', `${label}는 1–512개여야 합니다.`)
+  if (new Set(ids).size !== ids.length) throw new DomainError('INVALID_ARGUMENT', `${label}에 중복이 있습니다.`)
+  return [...ids]
+}
+
+function clipForRange(clip: Clip, rangeStart: number, rangeEnd: number, bpm: number): Clip | null {
+  const window = rangeEnd - rangeStart
+  let shifted: Clip = { ...clip, startBeat: clip.startBeat - rangeStart }
+  const loopSpan = shifted.loop ? shifted.loopLengthBeats ?? window : shifted.lengthBeats
+  if (shifted.startBeat + loopSpan <= 1e-9 || shifted.startBeat >= window - 1e-9) return null
+  if (shifted.startBeat < 0) shifted = trimClipStart(shifted, 0, bpm)
+  if (shifted.startBeat + shifted.lengthBeats > window) {
+    const lengthBeats = Math.max(MIN_CLIP_BEATS, window - shifted.startBeat)
+    if (!(lengthBeats > 0)) return null
+    shifted = { ...shifted, lengthBeats }
+  }
+  if (shifted.loop) {
+    const cap = window - shifted.startBeat
+    if (cap <= shifted.lengthBeats + 1e-9) {
+      const { loop: _loop, loopLengthBeats: _span, ...rest } = shifted
+      shifted = rest
+    } else shifted = { ...shifted, loopLengthBeats: Math.min(shifted.loopLengthBeats ?? cap, cap) }
+  }
+  return shifted.lengthBeats + 1e-9 < MIN_CLIP_BEATS ? null : shifted
+}
+
+/** A project slice whose playback matches the requested tracks, clips, and beat range. Explicit ids include muted clips and disabled tracks. */
+export function selectMidiExport(project: Project, selection: MidiExportSelection = {}): Project {
+  const trackIds = uniqueIds(selection.trackIds, 'trackIds')
+  const clipIds = uniqueIds(selection.clipIds, 'clipIds')
+  const range = selection.range
+  if (range && !(range.endBeat > range.startBeat)) throw new DomainError('INVALID_ARGUMENT', 'range.endBeat는 startBeat보다 커야 합니다.', range)
+  const wantedTracks = trackIds ? new Set(trackIds) : undefined
+  const wantedClips = clipIds ? new Set(clipIds) : undefined
+  if (wantedTracks) {
+    const known = new Set(project.tracks.map(track => track.id))
+    for (const id of wantedTracks) if (!known.has(id)) throw new DomainError('NOT_FOUND', '트랙을 찾을 수 없습니다.', { trackId: id })
+  }
+  if (wantedClips) {
+    const known = new Set(project.tracks.flatMap(track => track.clips.map(clip => clip.id)))
+    for (const id of wantedClips) if (!known.has(id)) throw new DomainError('NOT_FOUND', '리전을 찾을 수 없습니다.', { clipId: id })
+  }
+  let tracks = project.tracks.filter(track => !wantedTracks || wantedTracks.has(track.id)).map(track => {
+    let clips = wantedClips ? track.clips.filter(clip => wantedClips.has(clip.id)) : track.clips
+    if (range) clips = clips.flatMap(clip => {
+      const sliced = clipForRange(clip, range.startBeat, range.endBeat, project.bpm)
+      return sliced ? [sliced] : []
+    })
+    if (wantedClips) clips = clips.map(clip => clip.mute ? { ...clip, mute: false } : clip)
+    const explicit = Boolean(wantedTracks || wantedClips)
+    return explicit ? { ...track, enabled: true, clips } : { ...track, clips }
+  }).filter(track => !wantedClips || track.clips.length > 0)
+  if (wantedTracks && wantedClips) {
+    const found = new Set(tracks.flatMap(track => track.clips.map(clip => clip.id)))
+    for (const id of wantedClips) if (!found.has(id)) throw new DomainError('NOT_FOUND', '리전이 지정한 트랙에 없습니다.', { clipId: id })
+  }
+  return { ...project, ...(range ? { lengthBeats: range.endBeat - range.startBeat } : {}), tracks }
+}
+
+export function exportProjectMidi(project: Project, tracks: readonly Track[] = project.tracks): { bytes: Uint8Array<ArrayBuffer>; trackCount: number; noteCount: number } {
+  let noteCount = 0
+  let trackCount = 0
+  for (const track of tracks) {
+    if (track.kind !== 'instrument' || !isTrackEnabled(track)) continue
+    let notes = 0
+    for (const clip of track.clips) {
+      if (clip.kind !== 'midi' || clip.mute) continue
+      for (const occurrence of clipOccurrences(track, clip, project.lengthBeats)) notes += playbackNotes(track, { ...clip, gain: 1 }, occurrence, false).length
+    }
+    if (notes) { trackCount += 1; noteCount += notes }
+  }
+  const bytes = writeMidiFile(project, tracks)
+  return { bytes, trackCount, noteCount }
+}
+
+export function midiBytesToBase64(bytes: Uint8Array): string {
+  let binary = ''
+  for (let index = 0; index < bytes.length; index += 0x8000) {
+    binary += String.fromCharCode(...bytes.subarray(index, index + 0x8000))
+  }
+  return btoa(binary)
 }

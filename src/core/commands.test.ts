@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
-  COMMAND_LIMITS, COMMAND_METADATA, COMMAND_REQUEST_SCHEMA, HISTORY_REQUEST_SCHEMA,
+  COMMAND_LIMITS, COMMAND_METADATA, COMMAND_REQUEST_SCHEMA, COMMAND_UNSUPPORTED, HISTORY_REQUEST_SCHEMA,
   DomainError, parseCommand, parseCommandRequest, parseHistoryRequest, requestFingerprint,
 } from './commands'
 
@@ -18,8 +18,8 @@ describe('external command contracts', () => {
   it('describes exactly the supported command discriminants and strict envelopes', () => {
     const types = COMMAND_METADATA.map(item => item.type)
     expect(new Set(types).size).toBe(types.length)
-    expect(types).toHaveLength(25)
-    for (const type of ['clip.setGain', 'clip.setFades', 'clip.setPitch', 'clip.setSustain']) expect(types).toContain(type)
+    expect(types).toHaveLength(33)
+    for (const type of ['clip.setGain', 'clip.setFades', 'clip.setPitch', 'clip.setSustain', 'lane.set', 'lane.delete', 'lane.pedal', 'clip.setBendRange', 'note.add', 'note.update', 'note.delete', 'clip.setQuantize']) expect(types).toContain(type)
     expect(types).toContain('instrument.setParam'); expect(types).toContain('track.setInput')
     expect(COMMAND_REQUEST_SCHEMA).toMatchObject({ type: 'object', additionalProperties: false, required: ['projectId', 'expectedRevision', 'operationId', 'commands'] })
     expect(HISTORY_REQUEST_SCHEMA).toMatchObject({ additionalProperties: false })
@@ -118,4 +118,32 @@ describe('external command contracts', () => {
     expect(requestFingerprint({ a: 1 })).not.toBe(requestFingerprint({ a: 2 }))
     expect(requestFingerprint([1, 2])).not.toBe(requestFingerprint([2, 1]))
   })
+
+  it('accepts velocityMidi, lane edits, note edits and non-destructive quantize', () => {
+    expect(parseCommand({ type: 'note.add', clipId: 'c', notes: [{ pitch: 60, start: 0, duration: 1, velocityMidi: 127 }] })).toMatchObject({ notes: [{ velocity: 1 }] })
+    const midiVelocity = parseCommand({ type: 'note.add', createdClipIndex: 0, notes: [{ pitch: 60, start: 0, duration: 1, velocity: 0.5, velocityMidi: 64 }] })
+    if (midiVelocity.type !== 'note.add') throw new Error('expected note.add')
+    expect(midiVelocity.notes[0].velocity).toBeCloseTo(64 / 127)
+    expect(parseCommand({ type: 'lane.set', clipId: 'c', lane: 'cc1', mode: 'merge', points: [{ beat: 0, value: 20 }] })).toMatchObject({ lane: 'cc1', mode: 'merge' })
+    expect(parseCommand({ type: 'lane.pedal', clipId: 'c', pattern: 'perBar' })).toMatchObject({ pattern: 'perBar' })
+    expect(parseCommand({ type: 'clip.setQuantize', clipId: 'c', grid: 1 / 3, swing: 60, strength: 80 })).toMatchObject({ grid: 1 / 3, swing: 60, strength: 80 })
+    expect(parseCommand({ type: 'clip.setBendRange', clipId: 'c', semitones: 12 })).toMatchObject({ semitones: 12 })
+    expect(COMMAND_UNSUPPORTED).not.toContain('midiFileIO')
+    expect(COMMAND_UNSUPPORTED).toEqual(['transport', 'recording', 'audioDeviceMutation', 'automation', 'tempoMap', 'timeSignature', 'audioRendering', 'audioAnalysis', 'codeEvaluation'])
+  })
+
+  it.each([
+    { type: 'note.add', notes: [{ pitch: 60, start: 0, duration: 1, velocity: 0.5 }] },
+    { type: 'note.add', clipId: 'c', createdClipIndex: 0, notes: [{ pitch: 60, start: 0, duration: 1, velocity: 0.5 }] },
+    { type: 'note.add', clipId: 'c', notes: [{ pitch: 60, start: 0, duration: 1, velocity: 0.5, velocityMidi: 127 }] },
+    { type: 'note.update', clipId: 'c', noteId: 'n' },
+    { type: 'note.delete', clipId: 'c' },
+    { type: 'lane.set', clipId: 'c', lane: 'cc64', mode: 'replaceRange', points: [] },
+    { type: 'lane.set', clipId: 'c', lane: 'nope', mode: 'replace', points: [] },
+    { type: 'lane.set', clipId: 'c', lane: 'pitchBend', mode: 'replace', points: [{ beat: 0, value: 8192 }] },
+    { type: 'lane.pedal', clipId: 'c', presses: [{ startBeat: 1, endBeat: 1 }] },
+    { type: 'lane.pedal', clipId: 'c' },
+    { type: 'clip.setQuantize', clipId: 'c', grid: 0.3 },
+    { type: 'clip.setBendRange', clipId: 'c', semitones: 49 },
+  ])('rejects malformed note and lane commands: %j', command => fails(() => parseCommand(command)))
 })

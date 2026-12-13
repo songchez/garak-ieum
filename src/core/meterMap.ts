@@ -1,5 +1,5 @@
-import type { MeterEvent, Project, TimeSignature, TimeSignatureDenominator } from './types'
-import { MAX_TIME_SIGNATURE_NUMERATOR, MIN_TIME_SIGNATURE_NUMERATOR, TIME_SIGNATURE_DENOMINATORS, quarterNotesPerBar, quarterNotesPerBeat, validateTimeSignature } from './meter'
+import type { MeterEvent, Project, TimeSignature, TimeSignatureDenominator } from './types.js'
+import { MAX_TIME_SIGNATURE_NUMERATOR, MIN_TIME_SIGNATURE_NUMERATOR, TIME_SIGNATURE_DENOMINATORS, quarterNotesPerBar, quarterNotesPerBeat, validateTimeSignature } from './meter.js'
 
 /**
  * Meter map (docs/METER_MAP.md): the one place that converts bars ↔ quarter-note beats when the time

@@ -9,7 +9,10 @@ import { FROZEN_EDIT_MESSAGE, frozenEditViolation } from './freeze'
 import type { Clip, Device, EffectType, MidiClip, Project, Track } from './types'
 import { sameTrackInput } from './trackInputs'
 import { clipGainMaxDb, clipSeconds, fadeCurveOf, gainToDb, withClipGainDb, withFade, withFadeCurve } from './clipEnvelope'
-import { normalizeSustain } from './sustain'
+import {
+  addMidiNotes, applyControllerLane, applySustainLane, deleteMidiNotes, pedalPerBar, pedalPerChord,
+  pressesToSustain, updateMidiNote, withBendRange, withQuantize,
+} from './laneEdit'
 import { setClipTranspose, transposeSettings } from '../devices/region-pitch/state'
 import {
   COMMAND_LIMITS, DomainError, parseCommandRequest, parseHistoryRequest, requestFingerprint,
@@ -129,6 +132,7 @@ function planCommands(project: Project, request: CommandRequest): PlannedCommand
   let next = project
   let fitLength = false
   const nextId = idFactory(project, request.operationId)
+  const createdClipIds: string[] = []
   const changes: CommandSummary = {
     label: request.label ?? 'AI 편집', commandCount: request.commands.length, changedCommandCount: 0,
     created: emptyCounts(), deleted: emptyCounts(), updatedTrackIds: [], updatedClipIds: [], updatedDeviceIds: [],
@@ -148,7 +152,9 @@ function planCommands(project: Project, request: CommandRequest): PlannedCommand
   const replaceClip = (track: Track, clip: Clip) => { replaceTrack({ ...track, clips: track.clips.map(item => item.id === clip.id ? clip : item) }); updatedClips.add(clip.id) }
   const makeMidiClip = (input: MidiClipInput): MidiClip => {
     changes.created.clips += 1; changes.created.notes += input.notes.length; budget()
-    return { id: nextId(), kind: 'midi', name: input.name ?? 'MIDI 리전', startBeat: input.startBeat, lengthBeats: input.lengthBeats, gain: 1, notes: input.notes.map(note => ({ id: nextId(), ...note })).sort((a, b) => a.start - b.start || a.pitch - b.pitch) }
+    const clip: MidiClip = { id: nextId(), kind: 'midi', name: input.name ?? 'MIDI 리전', startBeat: input.startBeat, lengthBeats: input.lengthBeats, gain: 1, notes: input.notes.map(note => ({ id: nextId(), ...note })).sort((a, b) => a.start - b.start || a.pitch - b.pitch) }
+    createdClipIds.push(clip.id)
+    return clip
   }
 
   for (const [index, command] of request.commands.entries()) {
@@ -247,6 +253,7 @@ function planCommands(project: Project, request: CommandRequest): PlannedCommand
               ...clip, id: nextId(), startBeat: first + clip.lengthBeats * repeat,
               ...(clip.kind === 'midi' ? { notes: clip.notes.map(note => ({ ...note, id: nextId() })) } : {}),
             }))
+            for (const copy of copies) createdClipIds.push(copy.id)
             replaceTrack({ ...track, clips: [...track.clips, ...copies] })
             result.createdIds = { ...emptyCreatedIds(), clipIds: copies.map(copy => copy.id) }
             result.after = { copies: command.count, firstStartBeat: first, lengthBeats: clip.lengthBeats }
@@ -271,13 +278,9 @@ function planCommands(project: Project, request: CommandRequest): PlannedCommand
             if (edited !== clip) replaceClip(track, edited)
           } else if (command.type === 'clip.setSustain') {
             if (clip.kind !== 'midi') throw new DomainError('TYPE_MISMATCH', '서스테인 페달은 MIDI 리전에만 있습니다.', { clipId: clip.id })
-            const events = normalizeSustain(command.events)
-            const before = clip.sustain ?? []
-            result.before = { sustainEventCount: before.length }; result.after = { sustainEventCount: events.length }
-            if (JSON.stringify(before) !== JSON.stringify(events)) {
-              const { sustain: _old, ...rest } = clip
-              replaceClip(track, events.length ? { ...rest, sustain: events } : rest)
-            }
+            const edited = applySustainLane(clip, 'replace', command.events)
+            result.before = { sustainEventCount: clip.sustain?.length ?? 0 }; result.after = { sustainEventCount: edited.sustain?.length ?? 0 }
+            if (edited !== clip) replaceClip(track, edited)
           } else {
             if (clip.kind !== 'audio') throw new DomainError('TYPE_MISMATCH', command.type === 'clip.setFades' ? '페이드는 오디오 리전에만 있습니다.' : '리전 피치는 오디오 리전에만 적용합니다. MIDI 리전은 clip.setTranspose를 사용하세요.', { clipId: clip.id })
             if (command.type === 'clip.setFades') {
@@ -298,6 +301,69 @@ function planCommands(project: Project, request: CommandRequest): PlannedCommand
               result.before = { ...prev, lengthBeats: clip.lengthBeats }; result.after = { ...after, lengthBeats: edited.lengthBeats }
               if (edited !== clip) { checkEnd(edited.startBeat, edited.lengthBeats); replaceClip(track, edited); fitLength = true }
             }
+          }
+          break
+        }
+        case 'lane.set': case 'lane.delete': case 'lane.pedal': case 'clip.setBendRange': case 'clip.setQuantize':
+        case 'note.add': case 'note.update': case 'note.delete': {
+          const clipId = command.createdClipIndex === undefined ? command.clipId! : createdClipIds[command.createdClipIndex]
+          if (!clipId) throw new DomainError('NOT_FOUND', '이 요청에서 앞서 만든 리전이 없습니다.', { createdClipIndex: command.createdClipIndex, createdClipCount: createdClipIds.length })
+          const found = knownClip(next, clipId)
+          if (found.clip.kind !== 'midi') throw new DomainError('TYPE_MISMATCH', '컨트롤러·음표·퀀타이즈 편집은 MIDI 리전에만 적용됩니다.', { clipId })
+          const track = found.track
+          let clip = found.clip
+          result.targetId = clip.id; result.trackId = track.id
+          const write = (edited: MidiClip) => { if (edited !== clip) replaceClip(track, edited) }
+          if (command.type === 'lane.set' || command.type === 'lane.delete') {
+            const before = command.lane === 'cc64' ? clip.sustain?.length ?? 0 : clip.controllers?.[command.lane]?.length ?? 0
+            const edited = command.type === 'lane.delete'
+              ? command.lane === 'cc64'
+                ? applySustainLane(clip, command.range ? 'replaceRange' : 'replace', [], command.range)
+                : applyControllerLane(clip, command.lane, command.range ? 'replaceRange' : 'replace', [], command.range)
+              : command.lane === 'cc64'
+                ? applySustainLane(clip, command.mode, command.points, command.range)
+                : applyControllerLane(clip, command.lane, command.mode, command.points, command.range)
+            const after = command.lane === 'cc64' ? edited.sustain?.length ?? 0 : edited.controllers?.[command.lane]?.length ?? 0
+            result.before = { lane: command.lane, pointCount: before }
+            result.after = { lane: command.lane, pointCount: after }
+            write(edited)
+          } else if (command.type === 'lane.pedal') {
+            const mode = command.mode ?? 'replace'
+            const events = command.presses ? pressesToSustain(command.presses) : command.pattern === 'perBar' ? pedalPerBar(clip, next, command.range) : pedalPerChord(clip, command.range)
+            const edited = applySustainLane(clip, mode, events, command.range)
+            result.before = { sustainEventCount: clip.sustain?.length ?? 0 }
+            result.after = { sustainEventCount: edited.sustain?.length ?? 0, pattern: command.pattern ?? 'presses' }
+            write(edited)
+          } else if (command.type === 'clip.setBendRange') {
+            const edited = withBendRange(clip, command.semitones)
+            result.before = { semitones: clip.bendRange ?? 2 }
+            result.after = { semitones: edited.bendRange ?? 2 }
+            write(edited)
+          } else if (command.type === 'clip.setQuantize') {
+            const edited = withQuantize(clip, command.grid, command.swing, command.strength)
+            const view = (item: MidiClip) => ({ grid: item.quantize ?? 0, swing: item.swing ?? 50, strength: item.qStrength ?? 100 })
+            result.before = view(clip); result.after = view(edited)
+            write(edited)
+          } else if (command.type === 'note.add') {
+            changes.created.notes += command.notes.length
+            budget()
+            const added = addMidiNotes(clip, command.notes, nextId)
+            result.after = { noteIds: added.noteIds, noteCount: added.clip.notes.length }
+            result.before = { noteCount: clip.notes.length }
+            write(added.clip)
+          } else if (command.type === 'note.update') {
+            const edited = updateMidiNote(clip, command.noteId, command)
+            const before = clip.notes.find(note => note.id === command.noteId)
+            const after = edited.notes.find(note => note.id === command.noteId)
+            result.before = before ? { pitch: before.pitch, start: before.start, duration: before.duration, velocity: before.velocity } : undefined
+            result.after = after ? { pitch: after.pitch, start: after.start, duration: after.duration, velocity: after.velocity } : undefined
+            write(edited)
+          } else {
+            const removed = deleteMidiNotes(clip, command.noteIds, command.filter)
+            changes.deleted.notes += removed.deleted
+            result.before = { noteCount: clip.notes.length }
+            result.after = { noteCount: removed.clip.notes.length, deleted: removed.deleted }
+            write(removed.clip)
           }
           break
         }

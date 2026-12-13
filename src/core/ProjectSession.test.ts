@@ -383,6 +383,61 @@ describe('music-domain edits', () => {
     expect('sustain' in project.tracks[0].clips[0]).toBe(false)
   })
 
+  it('edits notes, lanes, bend range and quantize in one undo step', () => {
+    const session = new ProjectSession(fixture())
+    const result = session.execute(request(session, [
+      { type: 'note.add', clipId: 'midi', notes: [{ pitch: 64, start: 1, duration: 1, velocity: 0.5 }, { pitch: 67, start: 2, duration: 0.5, velocity: 100 / 127 }] },
+      { type: 'note.update', clipId: 'midi', noteId: 'note', pitch: 62 },
+      { type: 'lane.set', clipId: 'midi', lane: 'cc1', mode: 'replace', points: [{ beat: 0, value: 40 }, { beat: 2, value: 10 }] },
+      { type: 'lane.pedal', clipId: 'midi', presses: [{ startBeat: 0, endBeat: 2, depth: 100 }] },
+      { type: 'clip.setBendRange', clipId: 'midi', semitones: 12 },
+      { type: 'clip.setQuantize', clipId: 'midi', grid: 0.25, swing: 62, strength: 80 },
+    ]))
+    expect(result.changed).toBe(true)
+    expect(session.getSnapshot().history.past).toHaveLength(1)
+    let clip = session.getSnapshot().history.present.tracks[0].clips[0] as MidiClip
+    expect(clip.notes.map(note => note.pitch)).toEqual([62, 64, 67])
+    expect(clip.notes[2].velocity).toBeCloseTo(100 / 127)
+    expect(clip.controllers?.cc1).toEqual([{ beat: 0, value: 40 }, { beat: 2, value: 10 }])
+    expect(clip.sustain).toEqual([{ beat: 0, value: 100 }, { beat: 2, value: 0 }])
+    expect(clip.bendRange).toBe(12)
+    expect(clip).toMatchObject({ quantize: 0.25, swing: 62, qStrength: 80 })
+    const addedId = clip.notes[1].id
+    session.execute(request(session, [
+      { type: 'note.delete', clipId: 'midi', noteIds: [addedId] },
+      { type: 'lane.delete', clipId: 'midi', lane: 'cc1', range: { startBeat: 1, endBeat: 3 } },
+      { type: 'lane.pedal', clipId: 'midi', pattern: 'perBar' },
+      { type: 'clip.setBendRange', clipId: 'midi', semitones: 2 },
+      { type: 'clip.setQuantize', clipId: 'midi', grid: 0 },
+    ], 'op-2'))
+    clip = session.getSnapshot().history.present.tracks[0].clips[0] as MidiClip
+    expect(clip.notes.map(note => note.pitch)).toEqual([62, 67])
+    expect(clip.controllers?.cc1).toEqual([{ beat: 0, value: 40 }])
+    expect(clip.sustain?.[0]).toEqual({ beat: 0, value: 127 })
+    expect(clip.bendRange).toBeUndefined()
+    expect(clip.quantize).toBeUndefined()
+    session.dispatch({ type: 'undo' })
+    clip = session.getSnapshot().history.present.tracks[0].clips[0] as MidiClip
+    expect(clip.notes).toHaveLength(3)
+    expect(clip.bendRange).toBe(12)
+    session.dispatch({ type: 'undo' })
+    expect(session.getSnapshot().history.present.tracks[0].clips[0]).toMatchObject({ notes: [{ id: 'note', pitch: 60 }] })
+    expect((session.getSnapshot().history.present.tracks[0].clips[0] as MidiClip).controllers).toBeUndefined()
+  })
+
+  it('routes clip.setSustain through the same pedal lane and can target a clip created in the batch', () => {
+    const session = new ProjectSession(fixture())
+    session.execute(request(session, [
+      { type: 'clip.addMidi', trackId: 'bass', name: 'Imported', startBeat: 0, lengthBeats: 4, notes: [{ pitch: 36, start: 0, duration: 1, velocity: 0.8 }] },
+      { type: 'lane.set', createdClipIndex: 0, lane: 'cc64', mode: 'replace', points: [{ beat: 0, value: 127 }, { beat: 1, value: 0 }] },
+      { type: 'note.add', createdClipIndex: 0, notes: [{ pitch: 48, start: 1, duration: 1, velocity: 0.4 }] },
+    ]))
+    const clip = session.getSnapshot().history.present.tracks[1].clips[0] as MidiClip
+    expect(clip.notes).toHaveLength(2)
+    expect(clip.sustain).toEqual([{ beat: 0, value: 127 }, { beat: 1, value: 0 }])
+    expect(session.getSnapshot().history.past).toHaveLength(1)
+  })
+
   it('rejects region edits on the wrong clip kind and MIDI gain above +6 dB', () => {
     const session = new ProjectSession(fixture()), before = session.getSnapshot()
     for (const command of [

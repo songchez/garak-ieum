@@ -67,6 +67,7 @@ import { ProjectSession } from './core/ProjectSession'
 import { HistoryGestureContext } from './core/historyGesture'
 import { createDawRequestHandler } from './automation/host'
 import { DawBridgeClient, type DawBridgeHandler } from './automation/bridgeClient'
+import { DEFAULT_AI_EDITS_ALLOWED } from './automation/protocol'
 import { getDesktopBridge, isDesktopApp, openExportFolder, saveExport } from './platform/desktop'
 import { FREEZE_ASSET_PREFIX, freezeSignature, freezeStatus, unusedFreezeAssets } from './core/freeze'
 import { applyBounce, freezeRenderProject, planBounce, planStems, stemStartFrame, type BounceOptions, type StemOptions } from './core/renderPlan'
@@ -235,7 +236,7 @@ export default function App({projectId,navigating,navigationError,onHome,onNew,o
   const modalRef=useRef(modal);modalRef.current=modal
   const transportKeyState=useRef({held:false})
   const [instanceId]=useState(()=>uid())
-  const [aiEditsAllowed,setAiEditsAllowed]=useState(true)
+  const [aiEditsAllowed,setAiEditsAllowed]=useState(DEFAULT_AI_EDITS_ALLOWED)
   const aiEditsAllowedRef=useRef(aiEditsAllowed)
   const activeControlEdits=useRef(new Set<string>())
   useEffect(()=>{

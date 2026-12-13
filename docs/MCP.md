@@ -99,6 +99,7 @@ node dist-mcp/mcp/token.js
 |---|---|
 | `GARAK_MCP_TOKEN` | 필수. 영문·숫자·`_`·`-`로 구성된 32~256자 연결 키. 생성기 사용을 권장합니다. |
 | `GARAK_MCP_PORT` | 선택. 기본 `47831`, 허용 범위 `1024~65535`. 바꾸면 앱의 브리지 주소도 같은 포트로 변경합니다. |
+| `GARAK_MCP_FILE_ROOTS` | 선택. `midi_export`·`midi_inspect`·`midi_import`가 읽고 쓸 수 있는 폴더. 경로 구분자는 OS 기본값(`:` 또는 `;`)입니다. 비우지 않고 생략하면 `~/GarakMidi`만 사용합니다. 심볼릭 링크와 `..`는 거절하고, `.mid`·`.midi`·`.smf`만 허용합니다. 한 파일은 16 MiB 이하입니다. |
 
 소스 실행 방식의 MCP 설정에서는 `node`로 빌드 파일을 직접 실행합니다. 서버의 stdout은 JSON-RPC 프로토콜 전용이고 준비·오류 안내는 stderr로 나갑니다. `mcp:token`은 키 생성 전용 명령이므로 MCP 서버 명령으로 등록하지 않습니다.
 
@@ -114,7 +115,7 @@ pnpm desktop:dev
 2. 헤더 오른쪽의 **AI 연결** 버튼을 엽니다.
 3. 브리지 주소 **`ws://127.0.0.1:47831/bridge`**와 서버에 설정한 연결 키를 입력합니다.
 4. **연결**을 누르고 상태가 **연결됨**으로 바뀌는지 확인합니다. 서버의 인증 응답 전에는 연결 완료로 표시하지 않습니다.
-5. 처음에는 **AI 편집 허용**을 끈 상태로 조회·미리 보기를 확인합니다. 실제 적용과 Undo/Redo를 허용하려면 이 항목을 켭니다.
+5. **AI 편집 허용**은 기본적으로 꺼져 있습니다. 그 상태로 조회·미리 보기를 확인한 뒤, 실제 적용과 Undo/Redo를 허용하려면 이 항목을 켭니다. 연결 창의 **설정 JSON 복사**는 현재 브리지 주소와 연결 키를 넣은 `mcpServers` JSON을 클립보드에 넣습니다.
 
 AI 연결 창의 **닫기**는 창만 닫습니다. 접속을 끝내려면 **연결 해제**를 누릅니다. 키는 저장소에 보관하지 않으며, 앱을 다시 연 뒤에는 다시 입력해 연결해야 합니다.
 
@@ -122,7 +123,7 @@ AI 연결 창의 **닫기**는 창만 닫습니다. 접속을 끝내려면 **연
 
 ## 4. 도구와 지원 명령
 
-### MCP 도구 7개
+### MCP 도구 11개
 
 | 도구 | 역할 |
 |---|---|
@@ -133,12 +134,16 @@ AI 연결 창의 **닫기**는 창만 닫습니다. 접속을 끝내려면 **연
 | `preview_edits` | 명령을 검증하고 변경 내역 계산. 프로젝트와 Undo 이력은 변경하지 않음 |
 | `apply_edits` | 명령 묶음을 원자적으로 적용하고 Undo 하나로 기록 |
 | `history` | 현재 프로젝트 이력의 Undo 또는 Redo 한 단계 적용 |
+| `midi_export` | 프로젝트·트랙·리전·박 범위를 `.mid`로 내보냄. `path`가 있으면 서버가 파일로 저장하고 요약만 반환 |
+| `midi_inspect` | 파일을 바꾸지 않고 트랙·채널·템포·박자·컨트롤러 요약을 반환 |
+| `midi_import` | 서버에서 SMF를 파싱하고 `clip.addMidi`와 레인 명령으로 한 번에 적용 |
+| `lane_get` | 한 MIDI 리전의 컨트롤러·서스테인 포인트를 페이지처럼 제한해 조회 |
 
 **`apply_edits`와 `history`에는 `instanceId`가 필수입니다.** 먼저 `list_instances`로 연결된 탭의 실제 ID를 확인하고, 그 ID로 `get_state`를 조회한 뒤 편집에 같은 ID를 전달합니다. 조회 도구와 `preview_edits`만 연결된 탭이 정확히 하나일 때 `instanceId`를 생략할 수 있습니다. 두 개 이상이면 모든 후속 요청에 대상을 명시합니다. 트랙 이름·번호로 대상을 추정하지 말고 조회 결과의 ID를 사용합니다.
 
 앱을 새로고침하면 새로운 `instanceId`가 생깁니다. 이전 ID로 재시도한 편집은 `INSTANCE_NOT_FOUND`로 거절되어 새 탭에 자동 적용되지 않습니다. `projectId`와 revision 숫자가 우연히 같아도 새 탭은 이전 작업의 중복 방지 캐시를 이어받지 않으므로, **과거 요청의 `instanceId`만 새 값으로 바꿔 재전송하지 않습니다.**
 
-### 현재 적용 가능한 명령 25개
+### 현재 적용 가능한 명령 33개
 
 | 그룹 | 명령 |
 |---|---|
@@ -149,6 +154,8 @@ AI 연결 창의 **닫기**는 창만 닫습니다. 접속을 끝내려면 **연
 | MIDI 생성 | `clip.addMidi` |
 | 리전 편집·상태 | `clip.rename`, `clip.move`, `clip.delete`, `clip.repeat`, `clip.setMute`, `clip.setTranspose` |
 | 리전 게인·페이드·피치·페달 | `clip.setGain`, `clip.setFades`, `clip.setPitch`, `clip.setSustain` |
+| 컨트롤러 레인 | `lane.set`, `lane.delete`, `lane.pedal`, `clip.setBendRange` |
+| 음표·비파괴 퀀타이즈 | `note.add`, `note.update`, `note.delete`, `clip.setQuantize` |
 | 내장 인서트 이펙트 | `effect.add`, `effect.setParam`, `effect.remove`, `effect.setEnabled` |
 
 `track.create`의 악기 트랙에는 `initialClip`으로 첫 MIDI 리전을 함께 만들 수 있습니다. 새 트랙과 음표를 한 번의 적용·Undo로 처리할 때 유용합니다. 같은 revision과 요청에서는 미리 보기·적용의 생성 ID가 일치합니다. 다만 미리 보기는 객체를 만들지 않으므로, 다음 편집은 실제 적용이 성공한 응답의 `createdIds`를 사용합니다.
@@ -158,7 +165,16 @@ AI 연결 창의 **닫기**는 창만 닫습니다. 접속을 끝내려면 **연
 - `clip.setGain { clipId, gainDb }`: 리전 게인(dB). −60 이하는 무음, 오디오 최대 +24 dB, MIDI 최대 +6.02 dB(넘으면 `INVALID_ARGUMENT`). [리전 게인·페이드](REGION_GAIN_FADES.md)
 - `clip.setFades { clipId, fadeInSeconds?, fadeOutSeconds?, fadeInCurve?, fadeOutCurve? }`: 오디오 리전만. 길이는 초, 곡선은 `linear`·`equalPower`·`sCurve`·`exponential`·`logarithmic`. 하나 이상 지정해야 하며, 한쪽 페이드는 다른 쪽이 남긴 길이까지만 쓰므로 실제 적용 값을 응답 `after`에서 확인합니다.
 - `clip.setPitch { clipId, semitones, cents?, mode?, formant? }`: 오디오 리전만. ±24반음 + ±50센트, `keep`(템포 유지, 기본)·`varispeed`(자연스럽게: 리전 길이가 함께 바뀜), `formant`는 `keep`에서만. 0/0이면 초기화합니다. 렌더는 앱이 오프라인으로 하며 그동안 이전 소리가 납니다. 음표 피치 편집이 적용된 리전은 `TYPE_MISMATCH`입니다. [리전 피치](REGION_PITCH.md)
-- `clip.setSustain { clipId, events: [{ beat, value }] }`: MIDI 리전의 서스테인 페달(CC64) 레인을 통째로 바꿉니다. `beat`는 저장된 음표 시작과 같은 원본 박, `value` 0–127(64 이상 = 밟음), 빈 목록이면 페달 삭제. [서스테인 페달](SUSTAIN_PEDAL.md)
+- `clip.setSustain { clipId, events: [{ beat, value }] }`: MIDI 리전의 서스테인 페달(CC64) 레인을 통째로 바꿉니다. `beat`는 저장된 음표 시작과 같은 원본 박, `value` 0–127(64 이상 = 밟음), 빈 목록이면 페달 삭제. `lane.set`의 `lane: "cc64"`, `mode: "replace"`와 같은 경로입니다. [서스테인 페달](SUSTAIN_PEDAL.md)
+- `lane.set { clipId | createdClipIndex, lane, mode, points, range? }`: `cc64`(서스테인), `ccN`, `pitchBend`, `aftertouch`, `program`. `mode`는 `replace`·`merge`·`replaceRange`. 값은 레인 범위의 정수이며 범위를 벗어나면 자르지 않고 거절합니다.
+- `lane.delete { clipId | createdClipIndex, lane, range? }`: 레인 전체 또는 `range` 안의 포인트만 지웁니다.
+- `lane.pedal { clipId | createdClipIndex, presses | pattern, mode? }`: `presses: [{ startBeat, endBeat, depth? }]` 또는 `pattern: "perBar" | "perChord"`. 겹치는 누름은 더 깊은 값을 유지합니다.
+- `clip.setBendRange { clipId | createdClipIndex, semitones }`: 0–48. 2는 기본값이라 필드를 지웁니다.
+- `note.add { clipId | createdClipIndex, notes }`: `velocity`는 0–1, `velocityMidi`는 1–127(`n/127`로 저장). 둘을 같이 주면 서로 맞아야 합니다. 음표 끝은 리전 안에 있어야 합니다.
+- `note.update { clipId | createdClipIndex, noteId, ... }`: `noteId`로 한 음표를 고칩니다. 피치·시작·길이·벨로시티 중 하나 이상.
+- `note.delete { clipId | createdClipIndex, noteIds?, filter? }`: `noteIds` 또는 `filter: { pitchRange?, beatRange? }`. 둘 다면 교집합입니다. 빈 `filter`는 리전의 모든 음표를 지웁니다.
+- `clip.setQuantize { clipId | createdClipIndex, grid, swing?, strength? }`: 비파괴 재생 퀀타이즈. `grid` 0은 끄기이고, 그 외에는 앱의 퀀타이즈 그리드(셋잇단 포함)만 받습니다. 저장된 음표 위치는 바꾸지 않습니다.
+- 같은 요청에서 막 만든 리전은 `clipId` 대신 `createdClipIndex`(0부터, `track.create`의 `initialClip`·`clip.addMidi`·`clip.repeat` 순)로 가리킵니다. `midi_import`가 이 방식으로 레인 명령을 같은 Undo에 붙입니다.
 
 ## 5. 상태 조회와 단위
 
@@ -178,6 +194,8 @@ AI 연결 창의 **닫기**는 창만 닫습니다. 접속을 끝내려면 **연
 | 프로젝트의 트랙 요약 | `trackId`, `clipId` 생략 | `trackOffset: 0`, `trackLimit: 50` / 100 | `nextTrackOffset` |
 | 한 트랙의 리전과 설정 | `trackId` | `clipOffset: 0`, `clipLimit: 50` / 100 | `nextClipOffset` |
 | 한 MIDI 리전의 원본 음표 | `clipId` | `noteOffset: 0`, `noteLimit: 128` / 512 | `nextNoteOffset` |
+
+`get_state`의 `sustain`과 `controllers`는 기본적으로 `{ count, firstBeat, lastBeat, min, max }` 요약입니다. 서스테인 요약에는 `pressCount`가 더해집니다. 포인트 배열이 필요하면 트랙·리전 조회에 `laneDetail: "full"`을 주거나 `lane_get`을 사용합니다. 프로젝트 요약 조회에는 `laneDetail`을 쓸 수 없습니다.
 
 다음 offset이 `null`이면 마지막 페이지입니다. `trackId`와 `clipId`를 동시에 지정할 수 없고, 해당 범위와 맞지 않는 페이지 인자도 거절합니다. 오디오 리전에는 음표 페이지가 없습니다. `projectId`를 조회 인자로 주면 현재 열린 프로젝트와 일치하는지도 검사합니다.
 
@@ -397,6 +415,9 @@ CLI 서버의 기본 응답 대기 시간은 **10초**이며, 브리지 구현�
 | 리전 반복 | 한 명령에서 추가 사본 최대 64개 |
 | 트랙당 인서트 효과 | 최대 64개 |
 | 브리지 메시지 | UTF-8 기준 최대 512KiB. 음표 개수 제한보다 먼저 걸릴 수 있음 |
+| MIDI 파일 | `.mid`·`.midi`·`.smf`, 16 MiB 이하, `GARAK_MCP_FILE_ROOTS`(기본 `~/GarakMidi`) 안. 심볼릭 링크와 `..` 거절 |
+| 브리지를 지나는 MIDI 내보내기 | 약 300 KiB 이하. 더 크면 `trackIds`·`clipIds`·`range`로 나눔 |
+| 응답에 넣는 base64 | `path` 없이 64 KiB 이하일 때만. 더 크면 `path`로 저장 |
 | 연결·요청 | 최대 16개 WebSocket, 최대 64개 대기 요청 |
 
 실행 오류는 MCP의 `isError`와 `structuredContent.error`에 `code`, `message`, 필요 시 `details`로 반환합니다. 도구 schema 자체를 어긴 요청은 SDK의 입력 검증 오류로 반환될 수 있습니다.
@@ -424,16 +445,16 @@ CLI 서버의 기본 응답 대기 시간은 **10초**이며, 브리지 구현�
 
 ## 9. 현재 지원 경계와 검증
 
-UI 편집과 MCP 편집은 같은 `ProjectSession`을 사용하지만, **기존 UI의 모든 기능이 MCP에 노출된 것은 아닙니다.** 이 문서의 7개 도구·25개 명령이 첫 연결 범위입니다.
+UI 편집과 MCP 편집은 같은 `ProjectSession`을 사용하지만, **기존 UI의 모든 기능이 MCP에 노출된 것은 아닙니다.** 이 문서의 11개 도구·33개 명령이 현재 연결 범위입니다. `get_capabilities`의 `commandCount`와 `unsupportedCommands`가 코드의 `COMMAND_METADATA`·`COMMAND_UNSUPPORTED`와 같습니다. MIDI 파일 입출력은 명령이 아니라 `midi_export`·`midi_inspect`·`midi_import` 도구입니다.
 
 현재 MCP에서 지원하지 않는 항목:
 
 - 재생·정지·녹음 시작, 마이크 권한 요청, 입력·출력 장치와 오디오 환경 변경
 - 오디오 파일 전송, 구간 청음·렌더 job, 오디오 분석·음악 이해
 - UI에 추가된 피치 편집기의 분석·음표 이동·재합성 명령
-- 재생 변환을 적용한 음표 조회, 피아노롤의 세부 음표 선택·기존 개별 음표 수정
+- 재생 변환을 적용한 음표 조회, 피아노롤이 잡고 있는 선택 상태 조회
 - 오토메이션, 템포 맵, MCP를 통한 박자표 변경, send/return·sidechain. UI에서 설정한 박자표는 조회와 beat 좌표 계산에 반영됩니다.
-- 외부 VST/AU/CLAP 실행, MIDI 파일 입출력
+- 외부 VST/AU/CLAP 실행
 - 작곡 언어·임의 JavaScript 실행, 코드 원본과 GUI의 왕복 편집
 - 특정 과거 AI 작업만 선택해 되돌리기, 원격 HTTP MCP 서비스
 
