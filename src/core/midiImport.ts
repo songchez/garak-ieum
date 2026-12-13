@@ -3,10 +3,10 @@
  * Controller reference: https://midi.org/midi-1-0-control-change-messages
  * Parsing never starts audio, creates IDs, or changes the current project.
  */
-import { TEMPO_MAX, TEMPO_MIN, normalizeTempoPoints, tempoPointsFromSteps, type TempoStep } from './tempoMap'
-import { controllerSpec, normalizeController, pruneController, ccKey, MAX_BEND_RANGE, DEFAULT_BEND_RANGE } from './controllers'
-import type { ControllerKey, MeterEvent as ProjectMeterEvent, TempoPoint } from './types'
-import { meterEventsFromSmf } from './meterMap'
+import { TEMPO_MAX, TEMPO_MIN, normalizeTempoPoints, tempoPointsFromSteps, type TempoStep } from './tempoMap.js'
+import { controllerSpec, normalizeController, pruneController, ccKey, MAX_BEND_RANGE, DEFAULT_BEND_RANGE } from './controllers.js'
+import type { ControllerKey, MeterEvent as ProjectMeterEvent, TempoPoint } from './types.js'
+import { meterEventsFromSmf } from './meterMap.js'
 
 export const MAX_MIDI_FILE_BYTES = 16 * 1024 * 1024
 const MAX_TRACKS = 256

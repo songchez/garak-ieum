@@ -2,6 +2,8 @@ import { McpServer, fromJsonSchema, type CallToolResult, type JSONValue } from '
 import { COMMAND_REQUEST_SCHEMA, HISTORY_REQUEST_SCHEMA } from '../src/core/commands.js'
 import { BridgeError, errorData, isBridgeId, type BridgeParams, type DawMethod } from '../src/automation/protocol.js'
 import type { DawBridge } from './bridgeServer.js'
+import { registerMidiTools } from './midiTools.js'
+import { garakPackageVersion } from './version.js'
 
 const id = { type: 'string', minLength: 1, maxLength: 200 }
 const instanceId = { type: 'string', pattern: '^[A-Za-z0-9._-]{1,128}$', description: 'list_instances에서 받은 탭 ID. apply_edits/history에서는 필수입니다. 조회·미리 보기는 연결된 탭이 하나일 때만 생략할 수 있습니다.' }
@@ -13,6 +15,7 @@ const stateSchema = {
     trackOffset: { type: 'integer', minimum: 0 }, trackLimit: { type: 'integer', minimum: 1, maximum: 100 },
     clipOffset: { type: 'integer', minimum: 0 }, clipLimit: { type: 'integer', minimum: 1, maximum: 100 },
     noteOffset: { type: 'integer', minimum: 0 }, noteLimit: { type: 'integer', minimum: 1, maximum: 512 },
+    laneDetail: { type: 'string', enum: ['summary', 'full'], description: 'summary(기본)는 sustain/controllers를 개수와 범위로 줄입니다. full은 포인트 배열을 그대로 반환합니다.' },
   },
   not: { required: ['trackId', 'clipId'] },
 }
@@ -35,7 +38,7 @@ function failure(error: unknown): CallToolResult {
 }
 
 export function createGarakMcpServer(bridge: DawBridge): McpServer {
-  const server = new McpServer({ name: 'garak-ieum', version: '0.1.1' })
+  const server = new McpServer({ name: 'garak-ieum', version: garakPackageVersion() })
   server.registerTool('list_instances', {
     description: '명시적으로 연결된 가락이음 탭을 조회합니다. apply_edits/history는 여기서 받은 instanceId를 반드시 지정해야 합니다. 새로고침한 탭에는 새 ID가 부여됩니다.',
     inputSchema: fromJsonSchema<BridgeParams>(empty),
@@ -44,7 +47,7 @@ export function createGarakMcpServer(bridge: DawBridge): McpServer {
 
   const definitions: { method: DawMethod; description: string; schema: Record<string, unknown>; readOnly: boolean }[] = [
     { method: 'get_state', schema: stateSchema, readOnly: true,
-      description: '현재 projectId/revision/선택/재생 상태와 트랙 요약을 읽습니다. trackId로 리전, clipId로 원본 MIDI 음표를 페이지 조회합니다. 트랙 기본 50/max100, 리전 기본50/max100, 음표 기본128/max512. trackId와 clipId는 동시에 지정할 수 없습니다. 재생 변환된 음표 조회는 지원하지 않습니다.' },
+      description: '현재 projectId/revision/선택/재생 상태와 트랙 요약을 읽습니다. trackId로 리전, clipId로 원본 MIDI 음표를 페이지 조회합니다. 트랙 기본 50/max100, 리전 기본50/max100, 음표 기본128/max512. sustain과 controllers는 개수·범위 요약이며 laneDetail:"full"로 전체 포인트를 받습니다. trackId와 clipId는 동시에 지정할 수 없습니다. 재생 변환된 음표 조회는 지원하지 않습니다.' },
     { method: 'get_catalog', schema: catalogSchema, readOnly: true,
       description: '현재 내장 악기와 이펙트의 실제 ID·파라미터·단위·범위를 조회합니다. 임의 플러그인 ID나 파라미터를 추정하지 마세요.' },
     { method: 'get_capabilities', schema: empty, readOnly: true,
@@ -72,5 +75,6 @@ export function createGarakMcpServer(bridge: DawBridge): McpServer {
       catch (error) { return failure(error) }
     })
   }
+  registerMidiTools(server, bridge)
   return server
 }

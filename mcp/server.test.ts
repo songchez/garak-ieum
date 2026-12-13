@@ -1,5 +1,8 @@
 import { execFileSync, spawn, spawnSync, type ChildProcess } from 'node:child_process'
+import { mkdtempSync, readFileSync } from 'node:fs'
 import { createServer } from 'node:net'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterEach, beforeAll, describe, expect, it } from 'vitest'
 import { Client } from '@modelcontextprotocol/client'
@@ -160,7 +163,8 @@ describe('MCP stdio → loopback → DAW integration', () => {
     client = new Client({ name: 'garak-integration', version: '1.0.0' })
     await client.connect(transport)
     const tools = await client.listTools()
-    expect(tools.tools.map(tool => tool.name).sort()).toEqual(['apply_edits', 'get_capabilities', 'get_catalog', 'get_state', 'history', 'list_instances', 'preview_edits'])
+    expect(tools.tools.map(tool => tool.name).sort()).toEqual(['apply_edits', 'get_capabilities', 'get_catalog', 'get_state', 'history', 'lane_get', 'list_instances', 'midi_export', 'midi_import', 'midi_inspect', 'preview_edits'])
+    expect(client.getServerVersion()).toMatchObject({ name: 'garak-ieum', version: '0.3.8' })
     const applySchema = tools.tools.find(tool => tool.name === 'apply_edits')!.inputSchema
     expect(applySchema.required).toContain('expectedRevision')
     expect(applySchema.required).toContain('instanceId')
@@ -270,5 +274,63 @@ describe('MCP stdio → loopback → DAW integration', () => {
     expect(refreshedSession.getSnapshot().history.present.tracks).toHaveLength(1)
     expect(stderr).toContain('MCP 준비 완료')
     expect(stderr).not.toContain(TOKEN)
+  }, 20_000)
+
+  it('exports, inspects and imports a MIDI file without putting the bytes in the tool result', async () => {
+    const port = await availablePort()
+    const root = mkdtempSync(join(tmpdir(), 'garak-mcp-midi-'))
+    const transport = new StdioClientTransport({
+      command: process.execPath,
+      args: ['dist-mcp/mcp/server.js'], cwd, stderr: 'pipe',
+      env: { GARAK_MCP_TOKEN: TOKEN, GARAK_MCP_PORT: String(port), GARAK_MCP_FILE_ROOTS: root },
+    })
+    client = new Client({ name: 'garak-midi', version: '1.0.0' })
+    await client.connect(transport)
+    const call = async (name: string, args: Record<string, unknown> = {}) => {
+      const response = await client!.callTool({ name, arguments: args })
+      if (!('structuredContent' in response)) throw new Error('Expected structured MCP result')
+      return { isError: response.isError === true, value: response.structuredContent as Record<string, any> }
+    }
+    const outside = await call('midi_inspect', { path: join(root, '..', 'escape.mid') })
+    expect(outside.value.error.code).toBe('PATH_NOT_ALLOWED')
+    const session = new ProjectSession(createEmptyProject())
+    session.execute({
+      projectId: session.getSnapshot().history.present.id, expectedRevision: 0, operationId: 'seed',
+      commands: [{ type: 'track.create', kind: 'instrument', instrument: 'keys', name: 'Keys', initialClip: {
+        name: 'Phrase', startBeat: 0, lengthBeats: 4, notes: [{ pitch: 60, start: 0, duration: 1, velocity: 0.8 }, { pitch: 67, start: 2, duration: 1, velocity: 0.5 }],
+      } }, { type: 'lane.set', createdClipIndex: 0, lane: 'cc64', mode: 'replace', points: [{ beat: 0, value: 127 }, { beat: 2, value: 0 }] }],
+    })
+    const handle = createDawRequestHandler({
+      session,
+      getSelection: () => ({ focusedTrackId: null, trackIds: [], clipIds: [] }),
+      getTransport: () => ({ playing: false, beat: 0, ready: false, sampleRate: 48000 }),
+      getRuntime: () => ({ ready: true, editsAllowed: true, blockedReason: null, persistence: 'saved' }),
+    })
+    socket = await connectDaw(port, 'midi-tab', handle)
+    const state = (await call('get_state', { clipId: session.getSnapshot().history.present.tracks[0].clips[0].id })).value
+    expect(state.clip.sustain).toMatchObject({ count: 2, pressCount: 1 })
+    expect(Array.isArray(state.clip.sustain)).toBe(false)
+    const destination = join(root, 'phrase.mid')
+    const exported = await call('midi_export', { path: destination, clipIds: [state.clip.id] })
+    expect(exported.isError).toBe(false)
+    expect(exported.value).toMatchObject({ trackCount: 1, noteCount: 2, path: destination })
+    expect(exported.value).not.toHaveProperty('base64')
+    const inline = await call('midi_export', { clipIds: [state.clip.id] })
+    expect(inline.isError).toBe(false)
+    expect(typeof inline.value.base64).toBe('string')
+    expect(inline.value.byteSize).toBe(exported.value.byteSize)
+    expect(readFileSync(destination).byteLength).toBe(exported.value.byteSize)
+    const inspected = await call('midi_inspect', { path: destination })
+    expect(inspected.value.tracks[0]).toMatchObject({ noteCount: 2, hasSustain: true, pitchMin: 60, pitchMax: 67 })
+    const imported = await call('midi_import', {
+      instanceId: 'midi-tab', projectId: state.projectId, expectedRevision: state.revision, operationId: 'import-phrase',
+      source: { path: destination }, mode: 'new', startBeat: 8,
+    })
+    expect(imported.isError).toBe(false)
+    expect(imported.value.import.partCount).toBe(1)
+    expect(session.getSnapshot().history.past).toHaveLength(2)
+    const created = session.getSnapshot().history.present.tracks.at(-1)!
+    expect(created.clips[0]).toMatchObject({ startBeat: 8, kind: 'midi' })
+    expect((created.clips[0] as { notes: { pitch: number }[] }).notes.map(note => note.pitch).sort()).toEqual([60, 67])
   }, 20_000)
 })

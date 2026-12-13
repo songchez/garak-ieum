@@ -1,9 +1,13 @@
 import { ProjectSession } from '../core/ProjectSession'
-import { COMMAND_LIMITS, COMMAND_METADATA, COMMAND_REQUEST_SCHEMA, HISTORY_REQUEST_SCHEMA, DomainError, type CommandRequest, type HistoryRequest } from '../core/commands'
+import { COMMAND_LIMITS, COMMAND_METADATA, COMMAND_REQUEST_SCHEMA, COMMAND_UNSUPPORTED, HISTORY_REQUEST_SCHEMA, DomainError, type CommandRequest, type HistoryRequest } from '../core/commands'
 import { EFFECT_DEFS } from '../core/devices'
 import { SIGIMSAE_VARIANTS } from '../core/sigimsaeVariants'
 import { GM_KIT_NAMES, INSTRUMENTS } from '../core/instruments'
-import type { Project, Track, TransportSnapshot } from '../core/types'
+import { bendRangeOf, controllerKeys, isControllerKey } from '../core/controllers'
+import { lanePoints, summarizePoints } from '../core/laneEdit'
+import { MAX_MIDI_EXPORT_BRIDGE_BYTES, exportProjectMidi, midiBytesToBase64, selectMidiExport } from '../core/midiExport'
+import { sustainSpans } from '../core/sustain'
+import type { MidiClip, Project, Track, TransportSnapshot } from '../core/types'
 import { monitorModeOf } from '../core/trackActions'
 import { sendsOf } from '../core/sends'
 import { meterMapOf } from '../core/meterMap'
@@ -87,6 +91,53 @@ function instrumentStateSummary(track: Track) {
     lfoCurveCount: state.lfoCurves.length,
   } }
 }
+function laneDetail(value: unknown): 'summary' | 'full' {
+  if (value === undefined || value === 'summary') return 'summary'
+  if (value === 'full') return 'full'
+  throw new DomainError('INVALID_REQUEST', 'laneDetail은 summary 또는 full이어야 합니다.')
+}
+function copyControllers(clip: MidiClip) {
+  const controllers = clip.controllers
+  if (!controllers) return undefined
+  return Object.fromEntries(Object.entries(controllers).map(([key, points]) => [key, (points ?? []).map(point => ({ beat: point.beat, value: point.value }))]))
+}
+/** Track and clip reads summarize sustain/controller lanes unless laneDetail is full. */
+function midiClipView(clip: MidiClip, detail: 'summary' | 'full', includeNotes: boolean) {
+  const { notes, sustain, controllers, ...rest } = clip
+  const summary = detail === 'summary'
+  const sustainSummary = summarizePoints(sustain ?? [])
+  const controllerSummaries = Object.fromEntries(controllerKeys(clip).flatMap(key => {
+    const item = summarizePoints(clip.controllers?.[key] ?? [])
+    return item ? [[key, item]] : []
+  }))
+  return {
+    ...rest,
+    ...(summary ? {
+      ...(sustainSummary ? { sustain: { ...sustainSummary, pressCount: sustainSpans(sustain).length } } : {}),
+      ...(Object.keys(controllerSummaries).length ? { controllers: controllerSummaries } : {}),
+    } : {
+      ...(sustain?.length ? { sustain: sustain.map(event => ({ beat: event.beat, value: event.value })) } : {}),
+      ...(controllers ? { controllers: copyControllers(clip) } : {}),
+    }),
+    ...(includeNotes ? {} : { noteCount: notes.length }),
+  }
+}
+function boundedIds(value: unknown, name: string): string[] | undefined {
+  if (value === undefined) return undefined
+  if (!Array.isArray(value) || value.some(item => typeof item !== 'string' || !item.length || item.length > 200)) throw new DomainError('INVALID_REQUEST', `${name}는 1–200자 ID 배열이어야 합니다.`)
+  return value
+}
+function beatRange(value: unknown): { startBeat: number; endBeat: number } | undefined {
+  if (value === undefined) return undefined
+  if (!value || typeof value !== 'object' || Array.isArray(value)) throw new DomainError('INVALID_REQUEST', 'range는 { startBeat, endBeat }여야 합니다.')
+  const range = value as Record<string, unknown>
+  for (const key of Object.keys(range)) if (key !== 'startBeat' && key !== 'endBeat') throw new DomainError('INVALID_REQUEST', `지원하지 않는 range 필드: ${key}`)
+  const startBeat = range.startBeat, endBeat = range.endBeat
+  if (typeof startBeat !== 'number' || typeof endBeat !== 'number' || !Number.isFinite(startBeat) || !Number.isFinite(endBeat) || startBeat < 0 || endBeat > COMMAND_LIMITS.maxBeat || !(endBeat > startBeat)) {
+    throw new DomainError('INVALID_REQUEST', 'range.startBeat와 range.endBeat는 0 이상이고 endBeat가 더 커야 합니다.')
+  }
+  return { startBeat, endBeat }
+}
 function selection(project: Project, current: DawSelection): DawSelection {
   const tracks = new Set(project.tracks.map(track => track.id))
   const clips = new Set(project.tracks.flatMap(track => track.clips.map(clip => clip.id)))
@@ -113,13 +164,14 @@ export function createDawRequestHandler(options: DawHostOptions) {
       editAccess: { allowed: runtime.editsAllowed && !runtime.blockedReason, reason: !runtime.editsAllowed ? '이 탭은 읽기만 허용합니다.' : runtime.blockedReason },
     }
     if (method === 'get_state') {
-      const query = object(params, ['projectId', 'trackId', 'clipId', 'trackOffset', 'trackLimit', 'clipOffset', 'clipLimit', 'noteOffset', 'noteLimit'])
+      const query = object(params, ['projectId', 'trackId', 'clipId', 'trackOffset', 'trackLimit', 'clipOffset', 'clipLimit', 'noteOffset', 'noteLimit', 'laneDetail'])
       const projectId = identifier(query.projectId, 'projectId')
       if (projectId !== undefined && projectId !== project.id) throw new DomainError('PROJECT_MISMATCH', '현재 열린 프로젝트가 요청한 프로젝트와 다릅니다.', { projectId: project.id, revision: snapshot.revision })
       const trackId = identifier(query.trackId, 'trackId'), clipId = identifier(query.clipId, 'clipId')
       if (trackId && clipId) throw new DomainError('INVALID_REQUEST', 'trackId와 clipId 중 하나만 지정해주세요.')
-      const scopedKeys = clipId ? ['noteOffset', 'noteLimit'] : trackId ? ['clipOffset', 'clipLimit'] : ['trackOffset', 'trackLimit']
-      for (const key of ['trackOffset', 'trackLimit', 'clipOffset', 'clipLimit', 'noteOffset', 'noteLimit']) {
+      const detail = laneDetail(query.laneDetail)
+      const scopedKeys = clipId ? ['noteOffset', 'noteLimit', 'laneDetail'] : trackId ? ['clipOffset', 'clipLimit', 'laneDetail'] : ['trackOffset', 'trackLimit']
+      for (const key of ['trackOffset', 'trackLimit', 'clipOffset', 'clipLimit', 'noteOffset', 'noteLimit', 'laneDetail']) {
         if (query[key] !== undefined && !scopedKeys.includes(key)) throw new DomainError('INVALID_REQUEST', `${key}은 현재 조회 범위에서 사용할 수 없습니다.`)
       }
       if (clipId) {
@@ -132,8 +184,8 @@ export function createDawRequestHandler(options: DawHostOptions) {
           if (query.noteOffset !== undefined || query.noteLimit !== undefined) throw new DomainError('INVALID_REQUEST', '오디오 리전에는 음표 페이지가 없습니다.')
           return { ...context, scope: 'clip', track: trackSummary(track), clip: { ...clip } }
         }
-        const { notes, ...metadata } = clip
-        return { ...context, scope: 'clip', track: trackSummary(track), clip: metadata, noteView: 'source', notes: notes.slice(offset, offset + limit).map(note => ({ ...note })), noteCount: notes.length, noteOffset: offset, nextNoteOffset: offset + limit < notes.length ? offset + limit : null }
+        const notes = clip.notes
+        return { ...context, scope: 'clip', track: trackSummary(track), clip: midiClipView(clip, detail, true), noteView: 'source', notes: notes.slice(offset, offset + limit).map(note => ({ ...note })), noteCount: notes.length, noteOffset: offset, nextNoteOffset: offset + limit < notes.length ? offset + limit : null }
       }
       if (trackId) {
         const track = project.tracks.find(item => item.id === trackId)
@@ -142,8 +194,7 @@ export function createDawRequestHandler(options: DawHostOptions) {
         const limit = page(query.clipLimit, 50, 1, 100, 'clipLimit')
         const clips = track.clips.slice(offset, offset + limit).map(clip => {
           if (clip.kind === 'audio') return { ...clip }
-          const { notes, ...metadata } = clip
-          return { ...metadata, noteCount: notes.length }
+          return midiClipView(clip, detail, false)
         })
         return { ...context, scope: 'track', track: { ...trackSummary(track), transpose: track.transpose, velocityOffset: track.velocityOffset, keyLimit: [...track.keyLimit], velocityLimit: [...track.velocityLimit], delayTicks: track.delayTicks, instrumentParams: { ...track.instrumentParams }, ...instrumentStateSummary(track), devices: track.devices.map(device => device.type === 'vst3' ? { id: device.id, type: device.type, name: device.name, enabled: device.enabled } : { ...device, params: { ...device.params } }) }, clips, clipOffset: offset, nextClipOffset: offset + limit < track.clips.length ? offset + limit : null }
       }
@@ -163,7 +214,61 @@ export function createDawRequestHandler(options: DawHostOptions) {
     }
     if (method === 'get_capabilities') {
       object(params, [])
-      return { protocol: BRIDGE_PROTOCOL_VERSION, projectId: project.id, revision: snapshot.revision, units, limits: COMMAND_LIMITS, commands: COMMAND_METADATA, commandRequestSchema: COMMAND_REQUEST_SCHEMA, historyRequestSchema: HISTORY_REQUEST_SCHEMA, editAccess: context.editAccess, unsupported, notes: ['프로젝트 상태 적용과 자동 저장 완료는 별개입니다. persistence를 확인하세요.', '마디 1은 beat 0입니다. 생성 결과는 일반 MIDI 리전이며 코드 원본 저장은 아직 지원하지 않습니다.', 'history는 가장 최근 프로젝트 편집을 되돌립니다. 임의의 과거 AI 작업만 선택해서 되돌리지는 않습니다.'] }
+      return {
+        protocol: BRIDGE_PROTOCOL_VERSION, projectId: project.id, revision: snapshot.revision, units, limits: COMMAND_LIMITS,
+        commandCount: COMMAND_METADATA.length, commands: COMMAND_METADATA, commandRequestSchema: COMMAND_REQUEST_SCHEMA, historyRequestSchema: HISTORY_REQUEST_SCHEMA,
+        editAccess: context.editAccess, unsupported, unsupportedCommands: COMMAND_UNSUPPORTED,
+        notes: [
+          '프로젝트 상태 적용과 자동 저장 완료는 별개입니다. persistence를 확인하세요.',
+          '마디 1은 beat 0입니다. 생성 결과는 일반 MIDI 리전이며 코드 원본 저장은 아직 지원하지 않습니다.',
+          'history는 가장 최근 프로젝트 편집을 되돌립니다. 임의의 과거 AI 작업만 선택해서 되돌리지는 않습니다.',
+          '음표는 note.add, note.update, note.delete로 고칩니다. clip.setQuantize는 비파괴 재생 퀀타이즈입니다.',
+          'MIDI 파일은 MCP 도구 midi_export, midi_inspect, midi_import가 다룹니다. 가져오기는 clip.addMidi와 레인 명령을 한 번의 Undo로 적용합니다.',
+          'get_state의 sustain과 controllers는 기본적으로 개수와 범위 요약입니다. 전체 포인트는 laneDetail:"full" 또는 lane_get을 사용합니다.',
+        ],
+      }
+    }
+    if (method === 'lane_get') {
+      const query = object(params, ['projectId', 'clipId', 'lanes', 'range', 'maxPoints'])
+      const projectId = identifier(query.projectId, 'projectId')
+      if (projectId !== undefined && projectId !== project.id) throw new DomainError('PROJECT_MISMATCH', '현재 열린 프로젝트가 요청한 프로젝트와 다릅니다.', { projectId: project.id, revision: snapshot.revision })
+      const clipId = identifier(query.clipId, 'clipId')
+      if (!clipId) throw new DomainError('INVALID_REQUEST', 'clipId가 필요합니다.')
+      const found = project.tracks.flatMap(track => track.clips.filter(clip => clip.id === clipId).map(clip => ({ track, clip })))[0]
+      if (!found) throw new DomainError('NOT_FOUND', '리전을 찾을 수 없습니다.', { clipId })
+      if (found.clip.kind !== 'midi') throw new DomainError('TYPE_MISMATCH', '컨트롤러 레인은 MIDI 리전에만 있습니다.', { clipId })
+      const clip = found.clip
+      const requested = boundedIds(query.lanes, 'lanes')
+      const lanes = requested ?? [...(clip.sustain?.length ? ['cc64'] : []), ...controllerKeys(clip)]
+      for (const lane of lanes) if (lane !== 'cc64' && !isControllerKey(lane)) throw new DomainError('INVALID_ARGUMENT', '알 수 없는 컨트롤러 레인입니다.', { lane })
+      const range = beatRange(query.range)
+      const maxPoints = page(query.maxPoints, 256, 1, 2048, 'maxPoints')
+      return {
+        projectId: project.id, revision: snapshot.revision, clipId, trackId: found.track.id,
+        bendRange: bendRangeOf(clip), quantize: clip.quantize ?? 0, swing: clip.swing ?? 50, strength: clip.qStrength ?? 100,
+        lanes: lanes.map(lane => {
+          const read = lanePoints(clip, lane === 'cc64' || isControllerKey(lane) ? lane : 'cc64', range, maxPoints)
+          return { lane, count: read.summary?.count ?? 0, ...(read.summary ?? {}), returned: read.points.length, truncated: read.truncated, points: read.points }
+        }),
+      }
+    }
+    if (method === 'midi_export') {
+      const query = object(params, ['projectId', 'trackIds', 'clipIds', 'range'])
+      const projectId = identifier(query.projectId, 'projectId')
+      if (projectId !== undefined && projectId !== project.id) throw new DomainError('PROJECT_MISMATCH', '현재 열린 프로젝트가 요청한 프로젝트와 다릅니다.', { projectId: project.id, revision: snapshot.revision })
+      let sliced: Project
+      try { sliced = selectMidiExport(project, { trackIds: boundedIds(query.trackIds, 'trackIds'), clipIds: boundedIds(query.clipIds, 'clipIds'), range: beatRange(query.range) }) }
+      catch (error) { if (error instanceof DomainError) throw error; throw new DomainError('INVALID_ARGUMENT', error instanceof Error ? error.message : 'MIDI 내보내기 범위가 올바르지 않습니다.') }
+      let exported: ReturnType<typeof exportProjectMidi>
+      try { exported = exportProjectMidi(sliced) }
+      catch (error) {
+        const message = error instanceof Error ? error.message : 'MIDI를 만들지 못했습니다.'
+        throw new DomainError(message.includes('없습니다') ? 'NOT_FOUND' : 'INVALID_PROJECT', message)
+      }
+      if (exported.bytes.byteLength > MAX_MIDI_EXPORT_BRIDGE_BYTES) {
+        throw new DomainError('LIMIT_EXCEEDED', 'MIDI가 브리지로 보내기에는 너무 큽니다. trackIds, clipIds 또는 range로 범위를 줄여 주세요.', { byteSize: exported.bytes.byteLength, limit: MAX_MIDI_EXPORT_BRIDGE_BYTES })
+      }
+      return { projectId: project.id, revision: snapshot.revision, trackCount: exported.trackCount, noteCount: exported.noteCount, byteSize: exported.bytes.byteLength, base64: midiBytesToBase64(exported.bytes) }
     }
     if (method === 'preview_edits') return options.session.preview(params as unknown as CommandRequest)
     if (method === 'apply_edits' || method === 'history') {
