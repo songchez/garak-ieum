@@ -25,13 +25,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "garak-engine-wasm"
-version = "0.1.0"
-dependencies = [
- "garak-engine",
-]
-
-[[package]]
 name = "garak-ffi"
 version = "0.1.0"
 dependencies = [

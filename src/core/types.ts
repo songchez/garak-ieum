@@ -439,15 +439,15 @@ export interface VintageBridge {
   subscribe(listener: () => void): () => void
 }
 export interface AudioEngine {
-  readonly kind: 'web-audio' | 'native'
-  /** IEUM WAVE: supplied by engines with the Rust synth (the desktop host, the browser's garak-engine.wasm engine). */
+  readonly kind: 'native'
+  /** IEUM WAVE: the desktop host's Rust synth (garak-ffi). */
   readonly wavetable?: WavetableNativeBridge
-  /** Whether this engine can run the vintage instruments (Rust core: native GARAK_RUST or garak-engine.wasm). */
+  /** Whether this engine can run the vintage instruments (the native Rust core). */
   readonly vintage?: VintageBridge
   setProject(project: Project): void
   setAssets(assets: Map<string, AudioAsset>): void
   resume(): Promise<void>
-  /** countInBars clicks whole bars first; Web Audio resolves on the downbeat, native once the count-in is queued. */
+  /** countInBars clicks whole bars first; the native host resolves once the count-in is queued. */
   play(options?: PlayOptions): Promise<void>
   /** Monitor-only click track (never recorded or exported). */
   setMetronome?(state: MetronomeEngineState): void
@@ -471,15 +471,13 @@ export interface AudioEngine {
   sampleAttribution(setId: string): SampleAttribution | undefined
   getTrackLevel(trackId: string): number
   getMasterLevel(): number
-  /** Native host and the web Rust engine: a compressor/limiter/gate insert's live input peak and lowest gain (linear). */
+  /** A compressor/limiter/gate insert's live input peak and lowest gain (linear), from the native host. */
   getDeviceMeter?(deviceId: string): { input: number; gain: number } | null
-  /** Routes a live input stream into the given audio tracks' chains (input monitoring). null releases it. */
+  /** Desktop capture is selected by native channel. A MediaStream is rejected. */
   setInputMonitor(stream: MediaStream | null, trackIds: readonly string[]): void
-  /** Web Audio: monitor gates of tracks whose input is another track or the master (no stream needed). */
-  setRouteMonitor?(trackIds: readonly string[]): void
-  /** Mono/stereo inputs a track can choose, from the enabled device channels (WP3 implements). */
+  /** Mono/stereo inputs a track can choose, from the enabled device channels. */
   getInputChoices?(): InputChoice[]
-  /** How many tracks can record at once: 1 in a browser, more on the native engine (WP2 implements). */
+  /** How many tracks the native engine can record at once. */
   readonly maxSimultaneousRecordings?: number
   /** Live MIDI playing and timestamping (docs/MIDI_RECORDING.md). */
   readonly liveMidi?: LiveMidiPort

@@ -13,7 +13,7 @@ import '../styles.css'
 
 const noop = () => {}
 const fakeEngine: AudioEngine = {
-  kind: 'web-audio',
+  kind: 'native',
   setProject: noop, setAssets: noop, resume: async () => {}, play: async () => {}, pause: noop, stop: noop, seek: noop,
   previewNote: async () => {}, decodeAsset: () => Promise.reject(new Error('fake')), exportWav: () => Promise.reject(new Error('fake')),
   subscribe: () => noop, getSnapshot: () => ({ playing: false, beat: 0, ready: true, sampleRate: 48000 }),

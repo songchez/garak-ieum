@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest'
 import type { AudioRecordingCallbacks } from '../audio/AudioRecording'
 import { createEmptyProject, createTrack } from './project'
 import { ProjectSession } from './ProjectSession'
-import { appendAudioRecordings, createTakeCapture, selectInputChannels, simultaneousTakeLimit, type MultiTakeEngine, type RecordingDraft, type RecordingSession, type SingleCapture, type TakeCallbacks, type TakeResult } from './recording'
+import { appendAudioRecordings, createTakeCapture, simultaneousTakeLimit, type MultiTakeEngine, type RecordingDraft, type RecordingSession, type SingleCapture, type TakeCallbacks, type TakeResult } from './recording'
 import type { Project, Track } from './types'
 
 const audio = (id: string, patch: Partial<Track> = {}): Track => ({ ...createTrack('audio'), id, name: id, ...patch })
@@ -95,22 +95,5 @@ describe('multi-take capture', () => {
     expect(appended.skipped.map(take => take.trackId)).toEqual(['a'])
     expect(appended.project.tracks.map(track => track.id)).toEqual(['a', 'gone'])
     expect(appended.project.tracks[1].clips[0].id).toBe('take-gone')
-  })
-})
-
-describe('selectInputChannels (browser recording)', () => {
-  const buffer = (channels: number) => {
-    const data = Array.from({ length: channels }, (_, index) => new Float32Array([index, index, index]))
-    return { numberOfChannels: channels, getChannelData: (index: number) => data[index] }
-  }
-  it('keeps the chosen channels of the recorded stream', () => {
-    expect(selectInputChannels(buffer(2), [1])?.map(channel => [...channel])).toEqual([[1, 1, 1]])
-    expect(selectInputChannels(buffer(4), [3, 2])?.map(channel => channel[0])).toEqual([3, 2])
-  })
-  it('leaves the take alone for the default input, an identical layout, or channels the browser did not deliver', () => {
-    expect(selectInputChannels(buffer(2), undefined)).toBeNull()
-    expect(selectInputChannels(buffer(1), [0])).toBeNull()
-    expect(selectInputChannels(buffer(2), [0, 1])).toBeNull()
-    expect(selectInputChannels(buffer(2), [2])).toBeNull()
   })
 })

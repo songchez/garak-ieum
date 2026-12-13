@@ -40,7 +40,6 @@ echo "Installing the pinned toolchain from rust/rust-toolchain.toml ..."
 rustup toolchain install || rustup show active-toolchain
 rustc --version
 cargo --version
-rustup target list --installed | grep -qx wasm32-unknown-unknown || rustup target add wasm32-unknown-unknown
 
 if [ "$verify" = 1 ]; then
   echo "Verifying: cargo test --workspace"
@@ -48,5 +47,5 @@ if [ "$verify" = 1 ]; then
 fi
 
 echo
-echo "Rust is ready. Daily commands: pnpm rust:test | pnpm rust:wasm | pnpm rust:check"
+echo "Rust is ready. Daily commands: pnpm rust:test | pnpm rust:build | pnpm rust:check"
 echo "Open a new shell (or run: . \"\${CARGO_HOME:-\$HOME/.cargo}/env\") to use cargo directly."

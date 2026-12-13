@@ -1,9 +1,10 @@
 name: Checks
 
-# Fast pull-request gate for every change: unit tests, type checks and the web,
-# MCP and desktop TypeScript builds on Linux (about a minute). Installer builds
-# and installed-app smoke tests run in the Windows/macOS workflows for desktop,
-# native and packaging changes, and always before a public release.
+# Fast pull-request gate for every change: unit tests, type checks and the
+# renderer, MCP and desktop TypeScript builds on Linux. Installer builds,
+# native engine tests and installed-app smoke tests run in the Windows/macOS
+# workflows (and rust.yml) for desktop, native and packaging changes, and
+# always before a public release.
 on:
   workflow_dispatch:
   # Every PR, docs included: 'Tests and builds' is a required check on main.
@@ -44,30 +45,11 @@ jobs:
       - name: Install locked dependencies
         run: pnpm install --frozen-lockfile
 
-      # The web build ships the render engine module, the web's only renderer (docs/RUST_ENGINE.md 5),
-      # under a size budget; with it built first, `pnpm test` also runs the engine A/B, effect and web
-      # host suites instead of skipping them.
-      - name: Install the pinned Rust toolchain
-        run: sh scripts/setup-rust.sh --skip-verify
-
-      - name: Build the WASM engine module
-        run: pnpm rust:wasm
-
       - name: Run tests
         run: pnpm test
 
-      - name: Type-check and build the app
+      - name: Type-check and build the renderer
         run: pnpm build
-
-      # The guitar rig editor in Chromium and the rig rendered by the engine (about a minute): UI, presets,
-      # fake input monitoring, persistence, every preset audible and the tuner reading an engine analysis tap.
-      - name: Install Chromium for the browser smoke
-        run: pnpm exec playwright install --with-deps chromium
-
-      - name: Guitar rig browser smoke
-        env:
-          GARAK_CHROMIUM_ARGS: '["--autoplay-policy=no-user-gesture-required"]'
-        run: node scripts/guitar-rig-smoke.mjs
 
       - name: Build the MCP server and desktop main process
         run: pnpm mcp:build && pnpm desktop:compile

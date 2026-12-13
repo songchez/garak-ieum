@@ -1,5 +1,7 @@
 # Rust 렌더 엔진 (4단계)
 
+> **현재:** 웹 WASM 호스트(`rust/garak-engine-wasm`, AudioWorklet, `src/audio/WebAudioEngine.ts`)는 제거했습니다. 이 엔진은 `garak-ffi`로 `garak-audio-host`에만 링크됩니다. 예전에 WASM 모듈로 돌리던 회귀(엔진 A/B, 이펙트, IEUM WAVE, 웹 호스트 경로, 브라우저 스모크)는 이제 `cargo test --workspace`와 네이티브 ctest(`native-rust-engine-*`, `native-engine`, `native-rust-wave-golden`, `native-wavetable-host`)가 담당합니다. 5장의 WASM 호스트 설명은 그 이전 기록입니다.
+
 > **0.3.3:** 데스크톱과 웹 모두 이 엔진이 **유일한 렌더 경로**입니다. 데스크톱의 C++ 트랙 경로·C++ 이펙트 DSP·스위치(`GARAK_RUST_ENGINE`, `GARAK_RUST_EFFECTS`, `GARAK_RUST=OFF` 빌드)와 웹의 Web Audio 대체 경로·TS 커널을 지웠고, 마스터 버스와 메트로놈도 엔진 안으로 옮겼습니다. C++ `RenderEngine`은 셸입니다([10장](#10-데스크톱-호스트-경로-셸--rust-그래프)). C++ 경로와의 패리티는 그 출력을 한 번 기록한 골든 레퍼런스로 검사합니다([7장](#7-패리티-전략과-결과)). 아래 상태 문단과 7.2·7.3의 C++ 비교 수치는 0.3.2까지의 기록입니다.
 
 > **상태 (2026-11-17, 첫 마일스톤):** `rust/garak-engine`이 오디오 트랙(PCM 클립·게인·페이드·크로스페이드), 트랙 볼륨/팬/뮤트/솔로, 내장 이펙트 체인(garak-dsp, 기타 랙 인서트 포함), 센드/리턴, 마스터, 볼륨/팬/뮤트/센드/인서트 파라미터 오토메이션, 템포 맵을 C++ `RenderEngine`과 같은 의미로 렌더합니다. 같은 엔진이 **네이티브(C++ 호스트, `garak-ffi`)와 브라우저(WASM, `garak-engine-wasm`)에서 처음부터 똑같이** 돕니다. 패리티: C++ 엔진 대비 **비트 동일**(MinGW·MSVC, 오프라인 내보내기 4종 + 재생 중 diff, C++·Rust 이펙트 모두. macOS arm64는 Rust 이펙트 기준 비트 동일, C++ 이펙트 기준 ≤ -138 dBFS), WASM 대비 네이티브 Rust **-144.5 dBFS**. 웹 앱은 **플래그(`garak.rustEngine`, 기본 꺼짐)로 이 엔진을 AudioWorklet에서 씁니다**([5장](#5-wasm-호스트-audioworklet--5단계-웹-호스트)); 기본 동작 변화 없음(당시 기록. 0.3.2에서 웹 기본값이 됐고, 0.3.3부터는 웹의 유일한 렌더러이며 플래그는 삭제됐습니다). 데스크톱은 당시 `GARAK_RUST_ENGINE=1`로 켤 수 있었습니다([10장](#10-데스크톱-호스트-경로-셸--rust-그래프)). VST3(호스트 노드), 입력 모니터링·트랙 입력 라우트·녹음 탭, 얼린 윈도, render-ahead도 Rust 그래프로 렌더합니다(2026-11-17, C++ 대비 비트 동일). 두 호스트는 하나의 `Track::render(.., &Io)`와 하나의 `routes::prepare`를 공유합니다: 데스크톱은 `Io::host` 콜백으로, 브라우저는 `Io::input`(입력 블록)으로 모니터 입력을 줍니다. 내장 악기도 두 호스트에서 Rust 엔진이 렌더합니다(아래).
@@ -56,7 +58,7 @@ src/audio/WebAudioEngine.ts, src/audio/rust/engine.worklet.ts, engineHost.ts, en
 src/audio/rust/engine.test.ts      WASM 렌더 ↔ 네이티브 Rust 렌더
 src/audio/rust/engineAB.test.ts    웹 경로 A/B (Project → 컴파일러 → WASM ↔ Web Audio 의미), CPU 보고
 src/audio/rust/effects.test.ts     내장 이펙트 전부·카탈로그 전체(기타 랙 프리셋 포함)를 garak-engine.wasm으로: 128/4096 블록 유한·가청
-scripts/rust-engine-smoke.mjs      Chromium: 엔진 내보내기·재생·웹 호스트 경로·CPU (pnpm rust:engine-smoke)
+# 웹 스모크(rust-engine-smoke.mjs)는 제거. 같은 회귀는 native-rust-engine-* / native-engine ctest
 native/tests/golden.hpp, golden/*.golden  0.3.2 C++ 경로의 골든 레퍼런스(해시 + 표본·구간 RMS, 7.1)
 native/tests/rust_engine_parity_test.cpp  Rust 엔진 ↔ 골든 레퍼런스(오디오 프로젝트, 기타 랙)
 native/tests/rust_engine_instrument_parity_test.cpp  악기 ↔ 골든 레퍼런스 + `bench` 인자로 악기 중심 프로젝트 CPU

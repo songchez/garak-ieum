@@ -11,10 +11,8 @@ export interface WavetableBridgeStatus {
 
 /**
  * Host contract, not an audio device implementation. The synth renders only in
- * the Rust engine (docs/IEUM_WAVE.md): the desktop NativeAudioEngine (host
- * handshake) and the browser RustWebAudioEngine (garak-engine.wasm) implement
- * it; the plain Web Audio engine does not. Engines own their device clock,
- * project-wide track synchronization, and real-time event queues.
+ * the Rust engine (docs/IEUM_WAVE.md) through the desktop NativeAudioEngine handshake.
+ * Engines own their device clock, project-wide track synchronization, and real-time event queues.
  */
 export interface WavetableNativeBridge {
   readonly protocolVersion: 1
@@ -94,7 +92,7 @@ export function encodeWavetablePatch(value: WavetablePatch): Uint8Array {
   return result
 }
 
-/** The timeline's `patchData`: the IEWAVE01 pack as base64 (the desktop host and garak-engine.wasm decode it). */
+/** The timeline's `patchData`: the IEWAVE01 pack as base64 (the desktop host decodes it). */
 export function wavetablePatchData(patch: WavetablePatch): string {
   const bytes = encodeWavetablePatch(patch)
   let binary = ''

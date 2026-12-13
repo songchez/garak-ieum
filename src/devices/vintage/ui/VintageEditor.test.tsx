@@ -91,9 +91,9 @@ describe('vintage editor panel', () => {
 
   it('shows the unavailable reason as a non-blocking status line', () => {
     expect(render(OKGU_EP_ID)).not.toContain('class="vt-status"')
-    const markup = render(OKGU_EP_ID, {}, { unavailableReason: 'WASM을 불러오지 못했습니다' })
+    const markup = render(OKGU_EP_ID, {}, { unavailableReason: '네이티브 오디오 엔진이 없습니다' })
     expect(markup).toContain('class="vt-status" role="status"')
-    expect(markup).toContain('WASM을 불러오지 못했습니다')
+    expect(markup).toContain('네이티브 오디오 엔진이 없습니다')
     expect(markup).toContain('role="slider"')
   })
 
@@ -106,7 +106,7 @@ describe('vintage editor panel', () => {
 
 describe('vintage source card in the device chain', () => {
   const engine = (available: boolean) => ({
-    kind: 'web-audio',
+    kind: 'native',
     vintage: { available: () => available, reason: () => available ? '' : 'Rust 코어 없음', subscribe: () => noop },
     subscribeSamples: () => noop, sampleStatus: () => 'idle', sampleAttribution: () => null,
   }) as unknown as AudioEngine

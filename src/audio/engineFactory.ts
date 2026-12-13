@@ -1,19 +1,16 @@
 import { getDesktopBridge } from '../platform/desktop'
 import type { AudioSettings } from '../core/audioSettings'
-import { WebAudioEngine } from './WebAudioEngine'
 import { NativeAudioEngine } from './native/NativeAudioEngine'
 import type { NativeAudioBridge } from './native/contracts'
 
-/** A missing/broken native host never silently switches desktop playback to Web Audio. */
-export function createAudioEngine(settings: AudioSettings, desktop = getDesktopBridge()): WebAudioEngine | NativeAudioEngine {
+/**
+ * The desktop app's only audio engine: garak-audio-host (C++ shell + Rust garak-ffi).
+ * A missing preload or a page opened outside Electron fails closed. There is no browser renderer.
+ */
+export function createAudioEngine(settings: AudioSettings, desktop = getDesktopBridge()): NativeAudioEngine {
   if (desktop) {
     const bridge = (desktop as typeof desktop & { audio?: NativeAudioBridge }).audio
     return new NativeAudioEngine(bridge, desktop.platform, undefined, settings)
   }
-  // A failed preload can remove the entire bridge, not just audio.request.
-  // Electron still must fail closed; its user agent is only a runtime detector,
-  // never an authority for IPC or filesystem access.
-  if (typeof navigator !== 'undefined' && /\bElectron\//i.test(navigator.userAgent)) return new NativeAudioEngine(undefined, 'unavailable', undefined, settings)
-  // The browser: the unified Rust engine in an AudioWorklet (docs/RUST_ENGINE.md 5). There is no other web renderer.
-  return new WebAudioEngine(undefined, settings)
+  return new NativeAudioEngine(undefined, 'unavailable', undefined, settings)
 }

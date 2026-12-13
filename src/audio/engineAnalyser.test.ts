@@ -3,9 +3,10 @@ import { requestedDeviceAnalysis, deviceAnalysisTap } from '../devices/effects/a
 import { guitarTunerTap, requestedGuitarTuners } from '../devices/guitar-rig/tuner'
 import { detectPitch } from '../devices/guitar-rig'
 import { EngineAnalyser } from './engineAnalyser'
-import { ANALYSIS_FRAMES, AnalysisRings } from './rust/engineChannel'
+import { NATIVE_ANALYSIS_FRAMES } from './native/nativeAnalysis'
 
 const RATE = 48_000
+const ANALYSIS_FRAMES = NATIVE_ANALYSIS_FRAMES
 /** Interleaved stereo history: a sine on the left, its inverse at half level on the right. */
 function history(hz: number, frames = ANALYSIS_FRAMES): Float32Array {
   const data = new Float32Array(frames * 2)
@@ -67,28 +68,5 @@ describe('analysis requests', () => {
     const later = performance.now() + 5000
     expect(requestedDeviceAnalysis(1500, later)).not.toContain('eq-1')
     expect(requestedGuitarTuners(1500, later)).not.toContain('rig-1')
-  })
-})
-
-describe('worklet analysis rings', () => {
-  it('keep each tap\'s newest frames oldest first across render calls', () => {
-    const rings = new AnalysisRings()
-    const slotFrames = 128
-    const view = new Float32Array(4 * slotFrames * 2)
-    let t = 0
-    for (let call = 0; call < 100; call += 1) {
-      for (let i = 0; i < slotFrames; i += 1) { view[2 * i] = t; view[2 * i + 1] = -t; view[slotFrames * 2 + 2 * i] = 2 * t; t += 1 }
-      rings.append(view, slotFrames, 2, slotFrames)
-    }
-    const out = new Float32Array(ANALYSIS_FRAMES * 2)
-    rings.copySlot(0, out)
-    expect(out[out.length - 2]).toBe(t - 1)
-    expect(out[out.length - 1]).toBe(-(t - 1))
-    expect(out[0]).toBe(t - ANALYSIS_FRAMES)
-    rings.copySlot(1, out)
-    expect(out[out.length - 2]).toBe(2 * (t - 1))
-    rings.clear()
-    rings.copySlot(0, out)
-    expect(out.every(v => v === 0)).toBe(true)
   })
 })

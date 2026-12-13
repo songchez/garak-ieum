@@ -16,7 +16,7 @@
 //!
 //! `alloc` is needed because a project is unbounded data (tracks, PCM, automation points) that the
 //! control side builds; `garak-dsp` stays allocation-free. Hosts: C++ through `garak-ffi`
-//! (CRT `malloc` as the global allocator), the browser through `garak-engine-wasm`.
+//! (CRT `malloc` as the global allocator).
 #![no_std]
 
 extern crate alloc;

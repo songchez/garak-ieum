@@ -14,11 +14,10 @@ const ACCESS_TEXT: Record<MidiInputState['access'], string> = {
 /** Settings › 오디오 장치: MIDI 입력 장치 목록, 장치별 사용 켬/끔 (docs/MIDI_RECORDING.md). */
 export function MidiDevicesSection({ service, disabled }: { service: MidiInputService | null | undefined; disabled?: boolean }) {
   const state = useSyncExternalStore(listener => service?.subscribe(listener) ?? (() => undefined), () => service?.getState() ?? EMPTY, () => EMPTY)
-  const web = service?.kind === 'web'
   return <section className="midi-settings" aria-label="MIDI 입력 장치">
     <div className="audio-settings-section-title"><h3>MIDI 입력</h3>
       {service && state.access !== 'unsupported' && <button className="audio-small-button" disabled={disabled || state.access === 'requesting'} onClick={() => void service.requestAccess()}>
-        {state.access === 'ready' ? '목록 새로고침' : web ? 'MIDI 장치 사용 허용' : 'MIDI 장치 찾기'}
+        {state.access === 'ready' ? '목록 새로고침' : 'MIDI 장치 찾기'}
       </button>}
     </div>
     {(state.error || ACCESS_TEXT[state.access]) && <p className={`audio-settings-note${state.access === 'denied' || state.access === 'error' ? ' audio-warning' : ''}`}>{state.error ?? ACCESS_TEXT[state.access]}</p>}

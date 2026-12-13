@@ -16,7 +16,7 @@ import { HeaderConfigPopover } from '../components/HeaderConfigPopover'
 
 const levels = new Map<string, number>()
 const fakeEngine = {
-  kind: 'web-audio',
+  kind: 'native',
   getTrackLevel: (id: string) => { const v = Math.max(0, (levels.get(id) ?? .2) + (Math.random() - .5) * .15); levels.set(id, Math.min(.95, v)); return v },
   getMasterLevel: () => .4,
   subscribeSamples: () => () => {},

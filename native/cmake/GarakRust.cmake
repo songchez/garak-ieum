@@ -48,7 +48,7 @@ else()
   set(garak_rust_lib_name "libgarak_ffi.a")
 endif()
 # A per-build target directory keeps CMake builds from clobbering `pnpm rust:*` outputs in
-# rust/target (dev tests, the wasm-engine profile, and `cargo build --release` without `--target`).
+# rust/target (dev tests and `cargo build --release` without `--target`).
 # One shared directory would also serialize those cargo processes on a single file lock.
 # CI caches this tree inside the CMake binary dir (rust.yml native-parity, desktop.yml's
 # build/native-work). Pointing CMake at rust/target would change that cache layout and the

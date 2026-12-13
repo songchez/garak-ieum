@@ -1,8 +1,8 @@
 /**
  * Live analysis taps for graphical 시김새 editors (spectrum behind the EQ curve, the utility's stereo scope).
  *
- * Looking a tap up is also the request for it: the engine hosts (src/audio/WebAudioEngine.ts, the desktop's
- * src/audio/native/NativeAudioEngine.ts) ask the engine for the taps editors looked up in the last moment
+ * Looking a tap up is also the request for it: the desktop engine host (src/audio/native/NativeAudioEngine.ts)
+ * asks the engine for the taps editors looked up in the last moment
  * (`requestedDeviceAnalysis`), and register each one here once the engine streams it. Closing the editor stops
  * the lookups, and the engine stops the tap.
  */

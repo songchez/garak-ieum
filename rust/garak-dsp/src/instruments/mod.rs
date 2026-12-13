@@ -8,9 +8,9 @@
 //!   phaser / tremolo / chorus chain (Ember Phase EP and the other synthesis presets).
 //!
 //! Unlike the effect kernels these have no C++ / TypeScript twin: the C++ host reaches them through
-//! garak-ffi (`garak_rs_instrument_*`) and the browser through the engine (garak-engine-wasm).
-//! All arithmetic goes through [`dmath`], so both render bit-identical
-//! samples (the parity tests compare checksums of the same scripted performance).
+//! garak-ffi (`garak_rs_instrument_*`).
+//! All arithmetic goes through [`dmath`]. The native parity tests compare checksums of the same
+//! scripted performance.
 //!
 //! Real-time contract as the rest of the crate: fixed voice pools inside the struct, no allocation,
 //! no panics; out-of-range parameters and events are clamped or ignored.
