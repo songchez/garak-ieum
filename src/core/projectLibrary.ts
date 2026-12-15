@@ -1,5 +1,4 @@
 import { createEmptyProject, uid } from './project'
-import { createTemplateProject } from './projectTemplates'
 import { deleteStoredProject, importProjectBundle, loadProject, saveStoredProject } from './storage'
 import type { Project } from './types'
 
@@ -7,7 +6,9 @@ const PROJECT_NAME_MAX = 512
 
 /** The launcher navigates only after the new project has committed to local storage. */
 export async function createLocalProject(templateId?: string): Promise<Project> {
-  const project = templateId === undefined ? createEmptyProject() : createTemplateProject(templateId)
+  const project = templateId === undefined
+    ? createEmptyProject()
+    : (await import('./projectTemplates')).createTemplateProject(templateId)
   await saveStoredProject({ project, assets: [] })
   return project
 }
