@@ -133,12 +133,14 @@ describe('background release and overload alerts', () => {
     expect(backgroundAction({ enabled: false, background: true, busy: false, suspended: true })).toBe('resume')
   })
 
-  it('alerts on a rise in the cumulative count while running, at most once per interval', () => {
-    expect(shouldAlertOverload(2, 3, true, 40_000, 0)).toBe(true)
-    expect(shouldAlertOverload(2, 3, false, 40_000, 0)).toBe(false)
+  it('alerts on a device xrun or a burst of hot callbacks, not one callback over 90%', () => {
+    expect(shouldAlertOverload(2, 3, true, 40_000, 0)).toBe(false)
+    expect(shouldAlertOverload(2, 6, true, 40_000, 0)).toBe(true)
+    expect(shouldAlertOverload(2, 3, true, 40_000, 0, 30_000, { previousUnderruns: 1, underruns: 2 })).toBe(true)
+    expect(shouldAlertOverload(2, 6, false, 40_000, 0)).toBe(false)
     expect(shouldAlertOverload(3, 3, true, 40_000, 0)).toBe(false)
-    expect(shouldAlertOverload(undefined, 3, true, 40_000, 0)).toBe(false)
-    expect(shouldAlertOverload(3, 4, true, 40_000, 20_000)).toBe(false)
+    expect(shouldAlertOverload(undefined, 8, true, 40_000, 0)).toBe(false)
+    expect(shouldAlertOverload(2, 6, true, 40_000, 20_000)).toBe(false)
   })
 })
 

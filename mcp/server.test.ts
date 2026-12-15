@@ -163,7 +163,7 @@ describe('MCP stdio → loopback → DAW integration', () => {
     client = new Client({ name: 'garak-integration', version: '1.0.0' })
     await client.connect(transport)
     const tools = await client.listTools()
-    expect(tools.tools.map(tool => tool.name).sort()).toEqual(['apply_edits', 'get_capabilities', 'get_catalog', 'get_state', 'history', 'lane_get', 'list_instances', 'midi_export', 'midi_import', 'midi_inspect', 'preview_edits'])
+    expect(tools.tools.map(tool => tool.name).sort()).toEqual(['apply_edits', 'get_capabilities', 'get_catalog', 'get_state', 'history', 'lane_get', 'list_instances', 'midi_export', 'midi_import', 'midi_inspect', 'preview_edits', 'render_mix', 'transport'])
     expect(client.getServerVersion()).toMatchObject({ name: 'garak-ieum', version: '0.3.9' })
     const applySchema = tools.tools.find(tool => tool.name === 'apply_edits')!.inputSchema
     expect(applySchema.required).toContain('expectedRevision')
@@ -247,7 +247,8 @@ describe('MCP stdio → loopback → DAW integration', () => {
     expect(reverbEntry.label).toBe('리버브')
     expect(reverbEntry.variants.map((variant: { id: string }) => variant.id)).toContain('reverb-booth')
     expect(catalog).not.toHaveProperty('instruments')
-    expect((await call('get_capabilities')).value.unsupported).toContain('transport control')
+    expect((await call('get_capabilities')).value.unsupported).toContain('audio capture and device changes')
+    expect((await call('get_capabilities')).value.commandCount).toBe(36)
 
     // Refresh can reopen the same project at the same revision with an empty operation cache.
     // The old explicit instanceId must never be routed to this new sole connection.

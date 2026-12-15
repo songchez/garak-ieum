@@ -787,7 +787,7 @@ describe('native device settings client', () => {
     const h = managed(audioProject()), pcm = asset()
     h.engine.setAssets(new Map([[pcm.id, pcm]]))
     await h.engine.configure(DEFAULT_AUDIO_SETTINGS, 48000)
-    expect(h.calls('engine.configure')[0]).toMatchObject({ processingThreads: 'auto', renderAhead: 'off' })
+    expect(h.calls('engine.configure')[0]).toMatchObject({ processingThreads: 'auto', renderAhead: 'normal' })
     await h.engine.configure({ ...DEFAULT_AUDIO_SETTINGS, processingThreads: 4, renderAhead: 'high' }, 48000)
     expect(h.calls('engine.configure')[1]).toMatchObject({ processingThreads: 4, renderAhead: 'high' })
   })

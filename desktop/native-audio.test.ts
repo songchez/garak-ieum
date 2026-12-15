@@ -73,12 +73,12 @@ afterEach(async () => {
   vi.mocked(spawn).mockReset()
 })
 
-async function service(handlers: Record<string, Handler>, allowInput = vi.fn(async () => true), onState: (event: Record<string, unknown>) => void = () => undefined) {
+async function service(handlers: Record<string, Handler>, allowInput = vi.fn(async () => true), onState: (event: Record<string, unknown>) => void = () => undefined, exportsDirectory?: string) {
   const executable = join(directory, 'garak-audio-host.exe')
   await writeFile(executable, '')
   const host = fakeHost(handlers)
   vi.mocked(spawn).mockReturnValue(host.child as never)
-  const value = new NativeAudioService({ executable, profileDirectory: directory, onState, selectPlugin: async () => null, allowInput })
+  const value = new NativeAudioService({ executable, profileDirectory: directory, onState, selectPlugin: async () => null, allowInput, ...(exportsDirectory ? { exportsDirectory } : {}) })
   services.push(value)
   return { service: value, host, allowInput }
 }
@@ -161,6 +161,26 @@ describe('native take files', () => {
     await expect(audio.request('latency.measure', { inputChannel: 0 })).resolves.toMatchObject({ roundTripFrames: 128 })
     for (const method of ['devices.probe', 'device.suspend', 'device.resume', 'device.clockSource', 'device.directMonitor']) await audio.request(method, {})
     expect(host.requests.map(request => request.method)).toEqual(expect.arrayContaining(['devices.probe', 'device.suspend', 'device.resume', 'device.clockSource', 'device.directMonitor']))
+  })
+})
+
+describe('mix export files', () => {
+  it('copies a rendered WAV into the exports folder and does not return the bytes or a renderer path', async () => {
+    const { service: audio, host } = await service({
+      'render.wav': async params => {
+        await writeFile(String(params.path), wav(8))
+        return { sampleRate: 48000, frames: 8, channels: 2, bitDepth: 16 }
+      },
+    }, vi.fn(async () => true), () => undefined, join(directory, 'exports'))
+    const saved = await audio.request('render.wav', { deliver: 'file', fileName: '../밤 산책.wav', path: '/etc/passwd' }).catch(error => error) as Record<string, unknown> | Error
+    expect(saved).toBeInstanceOf(Error)
+    const file = await audio.request('render.wav', { deliver: 'file', fileName: '../밤 산책.wav', timeline: { tracks: [] } }) as { path: string; data?: Uint8Array; fileName: string }
+    expect(file.data).toBeUndefined()
+    expect(file.fileName).toBe('밤 산책.wav')
+    expect(file.path.startsWith(join(directory, 'exports'))).toBe(true)
+    expect((await readFile(file.path)).byteLength).toBe(44 + 32)
+    expect(host.calls('render.wav')[0]).not.toHaveProperty('deliver')
+    expect(String(host.calls('render.wav')[0].path)).not.toContain('exports')
   })
 })
 

@@ -57,7 +57,7 @@ function bindPreviewScroll() {
   window.addEventListener('resize', pokePreviews)
 }
 
-/** Pitch range for the thumbnail. A loop, not spread, so tens of thousands of notes cannot overflow the stack. */
+/** Pitch range for the thumbnail. A narrow phrase is padded so it sits in the middle, not on the floor. */
 function pitchBounds(notes: readonly { pitch: number }[]): { min: number; max: number } {
   if (!notes.length) return { min: 48, max: 72 }
   let min = notes[0].pitch, max = notes[0].pitch
@@ -66,7 +66,9 @@ function pitchBounds(notes: readonly { pitch: number }[]): { min: number; max: n
     if (pitch < min) min = pitch
     if (pitch > max) max = pitch
   }
-  return { min, max }
+  const span = Math.max(12, max - min)
+  const pad = (span - (max - min)) / 2
+  return { min: min - pad, max: max + pad }
 }
 
 /**
@@ -110,7 +112,7 @@ function MidiPreviewCanvas({ notes, length, kit, appearanceKey }: { notes: reado
       ctx.fillStyle = getComputedStyle(canvas).color
       const pxPerBeat = fullWidth / Math.max(length, 1e-6)
       const beat0 = sliceLeft / pxPerBeat, beat1 = (sliceLeft + sliceWidth) / pxPerBeat
-      const range = Math.max(12, bounds.max - bounds.min)
+      const range = Math.max(1, bounds.max - bounds.min)
       const noteHeight = (kit ? 4 : 2.5) / 32 * height
       const yOf = (pitch: number) => (3 + (1 - (pitch - bounds.min) / range) * 23) / 32 * height
       const hits: { pitch: number; start: number; duration: number; velocity: number }[] = []
@@ -222,7 +224,7 @@ export const TimelineClip=memo(function TimelineClip({clip,track,asset,ppb,tempo
   const waveformAppearance=`${selected}:${!!clip.mute}:${silent}:${isTrackEnabled(track)}:${track.color}`
   const contents=(repeat=false)=><>
     <div className="clip-title"><Icon name={clip.kind==='audio'?'wave':'note'} size={11}/>{clip.mute&&<i className="clip-mute-dot" aria-hidden="true"/>}{!repeat&&clip.kind==='audio'&&clip.warp&&!clip.pitch&&<WarpBadge on={clip.warp.enabled} sourceBpm={clip.warp.sourceBpm} bpm={bpm} onToggle={()=>actions.current.warp(track.id,clip.id,!clip.warp!.enabled)}/>}{!repeat&&clip.kind==='audio'&&!clip.pitch&&actions.current.transpose&&<RegionPitchBadge clip={clip} bpm={bpm} selected={selected} onChange={(change,label,key)=>actions.current.transpose?.(track.id,clip.id,change,label,key)}/>}{!repeat&&renaming?<InlineName value={clip.name} label="클립 이름" onDone={name=>actions.current.renameDone(clip.id,name)}/>:<span>{label}</span>}</div>
-    <div className="clip-preview">{displayClip.kind==='audio'&&asset?<Waveform peaks={asset.peaks} asset={asset} gain={displayClip.gain} fades={{fadeIn:displayClip.fadeIn,fadeOut:displayClip.fadeOut,inCurve:displayClip.fadeInCurve,outCurve:displayClip.fadeOutCurve}} color={repeat?'var(--loop-preview)':'var(--clip-preview-color)'} appearanceKey={waveformAppearance} sourceDuration={asset.duration} offsetSeconds={displayClip.offsetSeconds} durationSeconds={spanSeconds(tempo,start,start+length)}/>:densePreview?<MidiPreviewCanvas notes={notes} length={length} kit={kit} appearanceKey={waveformAppearance}/>:<svg width="100%" height="100%" preserveAspectRatio="none" viewBox={`0 0 ${Math.max(.01,length)*20} 32`} aria-hidden="true">{repeat?<use href={`#${notePreviewId}`}/>:<g id={notePreviewId}>{notes.filter(n=>n.start<length).map(n=><rect key={n.id} x={n.start*20} y={3+(1-(n.pitch-min)/Math.max(12,max-min))*23} width={Math.max(.1,Math.min(n.duration,length-n.start)*20)} height={kit?4:2.5} rx=".5" fill="currentColor" opacity={.45+n.velocity*.5}/>)}</g>}</svg>}</div>
+    <div className="clip-preview">{displayClip.kind==='audio'&&asset?<Waveform peaks={asset.peaks} asset={asset} gain={displayClip.gain} fades={{fadeIn:displayClip.fadeIn,fadeOut:displayClip.fadeOut,inCurve:displayClip.fadeInCurve,outCurve:displayClip.fadeOutCurve}} color={repeat?'var(--loop-preview)':'var(--clip-preview-color)'} appearanceKey={waveformAppearance} sourceDuration={asset.duration} offsetSeconds={displayClip.offsetSeconds} durationSeconds={spanSeconds(tempo,start,start+length)}/>:densePreview?<MidiPreviewCanvas notes={notes} length={length} kit={kit} appearanceKey={waveformAppearance}/>:<svg width="100%" height="100%" preserveAspectRatio="none" viewBox={`0 0 ${Math.max(.01,length)*20} 32`} aria-hidden="true">{repeat?<use href={`#${notePreviewId}`}/>:<g id={notePreviewId}>{[8,16,24].map(y=><line key={y} x1={0} x2={Math.max(.01,length)*20} y1={y} y2={y} stroke="currentColor" strokeOpacity={.18} strokeWidth={.4}/>)}{notes.filter(n=>n.start<length).map(n=><rect key={n.id} x={n.start*20} y={3+(1-(n.pitch-min)/Math.max(1,max-min))*23} width={Math.max(.15,Math.min(n.duration,length-n.start)*20)} height={kit?4:3} rx=".4" fill="currentColor" opacity={.55+n.velocity*.4}/>)}</g>}</svg>}</div>
     {pedalSpans.length>0&&<div className="clip-pedal" aria-hidden="true" title="서스테인 페달">{pedalSpans.map(([a,b])=><i key={a} style={{left:`${a/length*100}%`,width:`${(b-a)/length*100}%`}}/>)}</div>}
     {displayClip.kind==='audio'&&<ClipEnvelope clip={displayClip} widthPx={widthPx} tempo={tempo} asset={asset} showFades={ppb>=FADE_MIN_PPB} readOnly={repeat||!!preview} actions={envelopeActions}/>}
   </>

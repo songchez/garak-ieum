@@ -55,6 +55,9 @@ export type DawCommand =
   | { type: 'track.setMute'; trackId: string; mute: boolean }
   | { type: 'track.setSolo'; trackId: string; solo: boolean }
   | { type: 'track.setInput'; trackId: string; input: TrackInput | null }
+  | { type: 'track.setInstrument'; trackId: string; instrument: string }
+  | { type: 'project.setTempo'; bpm: number; beat?: number }
+  | { type: 'project.setTimeSignature'; numerator: number; denominator: 2 | 4 | 8 | 16 }
   | { type: 'instrument.setParam'; trackId: string; paramId: string; value: number }
   | { type: 'clip.addMidi'; trackId: string } & MidiClipInput
   | { type: 'clip.rename'; clipId: string; name: string }
@@ -174,6 +177,13 @@ export const COMMAND_METADATA = [
   descriptor('track.setPan', 'Set pan from -1 (left) through 0 (center) to 1 (right).', { trackId: idSchema, pan: { type: 'number', minimum: -1, maximum: 1 } }),
   descriptor('track.setMute', 'Set mute explicitly; this is not a toggle.', { trackId: idSchema, mute: boolSchema }),
   descriptor('track.setSolo', 'Set solo explicitly; other tracks are not modified.', { trackId: idSchema, solo: boolSchema }),
+  descriptor('track.setInstrument', 'Replace the instrument on an existing instrument track. Resets that instrument\'s parameters to its defaults and clears a previous wavetable or VST3 instrument. Clips stay.', { trackId: idSchema, instrument: idSchema }),
+  descriptor('project.setTempo', 'Set the project tempo in quarter notes per minute (30–300). With a tempo map, this edits the point in effect at beat (default 0, the start). It does not add or remove tempo points.', {
+    bpm: { type: 'number', minimum: 30, maximum: 300 }, beat: beatSchema,
+  }, ['bpm']),
+  descriptor('project.setTimeSignature', 'Set the time signature of bar 1. Later meter-map entries stay on their bar numbers. Quarter-note positions do not move.', {
+    numerator: { type: 'integer', minimum: 1, maximum: 32 }, denominator: { type: 'integer', enum: [2, 4, 8, 16] },
+  }),
   descriptor('track.setInput', 'Choose the physical input an audio track records and monitors: zero-based device channels, one (mono) or two different ones (stereo), with the channel name as label so another computer can re-find it. null = the engine default input. Monitoring and record-enable stay user-only.', {
     trackId: idSchema, input: { anyOf: [{ type: 'null' }, objectSchema({
       channels: { type: 'array', minItems: 1, maxItems: 2, items: { type: 'integer', minimum: 0, maximum: 255 } },
@@ -258,7 +268,7 @@ export const COMMAND_REQUEST_SCHEMA = objectSchema({
   commands: { type: 'array', minItems: 1, maxItems: COMMAND_LIMITS.maxCommands, items: { oneOf: COMMAND_METADATA.map(item => item.inputSchema) } },
 }, ['projectId', 'expectedRevision', 'operationId', 'commands'])
 export const HISTORY_REQUEST_SCHEMA = objectSchema({ ...identityProperties, action: { type: 'string', enum: ['undo', 'redo'] } })
-export const COMMAND_UNSUPPORTED = ['transport', 'recording', 'audioDeviceMutation', 'automation', 'tempoMap', 'timeSignature', 'audioRendering', 'audioAnalysis', 'codeEvaluation'] as const
+export const COMMAND_UNSUPPORTED = ['recording', 'audioDeviceMutation', 'automation', 'tempoMapPoints', 'meterMap', 'stemRendering', 'audioAnalysis', 'codeEvaluation'] as const
 
 function fail(path: string, message: string): never { throw new DomainError('INVALID_ARGUMENT', `${path}: ${message}`, { path }) }
 function record(value: unknown, path: string, fields?: readonly string[]): Record<string, unknown> {
@@ -384,6 +394,14 @@ export function parseCommand(value: unknown, index = 0): DawCommand {
       const channels = input.channels.map((channel, index) => numeric(channel, `${path}.input.channels[${index}]`, 0, 255, true))
       if (channels.length === 2 && channels[0] === channels[1]) fail(`${path}.input.channels`, 'must be two different channels')
       return { type: c.type, trackId: trackId(), input: { channels: channels as TrackInput['channels'], ...(input.label === undefined ? {} : { label: string(input.label, `${path}.input.label`, 128) }) } }
+    }
+    case 'track.setInstrument': return { type: c.type, trackId: trackId(), instrument: string(c.instrument, `${path}.instrument`) }
+    case 'project.setTempo': return { type: c.type, bpm: numeric(c.bpm, `${path}.bpm`, 30, 300), ...(c.beat === undefined ? {} : { beat: numeric(c.beat, `${path}.beat`, 0, COMMAND_LIMITS.maxBeat) }) }
+    case 'project.setTimeSignature': {
+      const numerator = numeric(c.numerator, `${path}.numerator`, 1, 32, true)
+      const denominator = numeric(c.denominator, `${path}.denominator`, 2, 16, true)
+      if (denominator !== 2 && denominator !== 4 && denominator !== 8 && denominator !== 16) fail(`${path}.denominator`, 'must be 2, 4, 8 or 16')
+      return { type: c.type, numerator, denominator }
     }
     case 'instrument.setParam': return { type: c.type, trackId: trackId(), paramId: string(c.paramId, `${path}.paramId`), value: numeric(c.value, `${path}.value`, -Number.MAX_VALUE, Number.MAX_VALUE) }
     case 'clip.addMidi': return { type: c.type, trackId: trackId(), ...parseMidiClip(c, path, fields) }

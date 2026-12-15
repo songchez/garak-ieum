@@ -6,7 +6,7 @@ import { defaultInstrumentParams } from '../../core/project'
 import { validateNativePluginState } from '../../core/nativePlugins'
 import { instrumentDef, playbackSampleSet } from '../../core/instruments'
 import { isRouted } from '../../core/trackRouting'
-import { isPluginDevice, type AudioAsset, type AudioEngine, type InputChoice, type InstrumentId, type Project, type RenderOptions, type RenderedAudio, type SampleAttribution, type SampleStatus, type Track, type TransportSnapshot, type VintageBridge } from '../../core/types'
+import { isPluginDevice, type AudioAsset, type AudioEngine, type InputChoice, type InstrumentId, type Project, type RenderBitDepth, type RenderOptions, type RenderedAudio, type SampleAttribution, type SampleStatus, type Track, type TransportSnapshot, type VintageBridge } from '../../core/types'
 import { freezeStatus, playbackProject } from '../../core/freeze'
 import { VINTAGE_NATIVE_UNAVAILABLE } from '../../devices/vintage/availability'
 import type { AudioRecordingCallbacks } from '../AudioRecording'
@@ -1119,6 +1119,16 @@ export class NativeAudioEngine implements AudioEngine {
 
   async exportWav(project = this.requireProject()): Promise<Blob> {
     return (await this.renderAudio(project, { bitDepth: 16 })).blob
+  }
+
+  /** Renders the mix and keeps the WAV under ~/GarakExports. The renderer never supplies a directory. */
+  async exportWavFile(project: Project, fileName: string, bitDepth: RenderBitDepth = 16): Promise<{ path: string; sampleRate: number; frames: number; bitDepth: RenderBitDepth }> {
+    const timeline = await this.offlineTimeline(project)
+    const result = await this.request<{ path?: string; sampleRate?: number; frames?: number }>('render.wav', { timeline, bitDepth, deliver: 'file', fileName })
+    if (typeof result?.path !== 'string' || !result.path) throw new Error('네이티브 엔진이 믹스 파일 경로를 반환하지 않았습니다.')
+    const sampleRate = typeof result.sampleRate === 'number' ? result.sampleRate : timeline.sampleRate
+    const frames = typeof result.frames === 'number' ? result.frames : 0
+    return { path: result.path, sampleRate, frames, bitDepth }
   }
 
   /** Offline render on a clone of the graph (export, bounce, freeze, stems; docs/BOUNCE_FREEZE_STEMS.md). */

@@ -66,6 +66,11 @@ export interface AudioSettings {
   processingThreads: ProcessingThreads
   /** Render-ahead window for non-live tracks: normal = 2 device buffers, high = 4. */
   renderAhead: RenderAhead
+  /**
+   * True after the user picks a render-ahead mode. Settings saved when "off" was the only default
+   * have no flag; those move to normal so playback is not rendered inside the device callback.
+   */
+  renderAheadChosen?: true
 }
 
 export const DEFAULT_AUDIO_SETTINGS: AudioSettings = {
@@ -74,7 +79,7 @@ export const DEFAULT_AUDIO_SETTINGS: AudioSettings = {
   inputChannels: 'default', recordingOffsetFrames: 0,
   nativeBackend: 'auto', nativeBufferFrames: 'driver', nativeInputChannel: 0, lowLatencyMonitoring: true,
   nativeDeviceProfiles: {}, releaseInBackground: false, directMonitoring: false,
-  processingThreads: 'auto', renderAhead: 'off',
+  processingThreads: 'auto', renderAhead: 'normal',
 }
 export const AUDIO_SETTINGS_STORAGE_KEY = 'garak-ieum:audio-settings:v1'
 
@@ -108,8 +113,18 @@ export function normalizeAudioSettings(value: unknown): AudioSettings {
     ...(channelIndex(raw.clockSource) ? { clockSource: raw.clockSource } : {}),
     directMonitoring: flag('directMonitoring'),
     processingThreads: isProcessingThreads(raw.processingThreads) ? raw.processingThreads : 'auto',
-    renderAhead: raw.renderAhead === 'normal' || raw.renderAhead === 'high' ? raw.renderAhead : 'off',
+    ...renderAheadOf(raw),
   }
+}
+
+/** Explicit "off" stays off only after the user has chosen it. The old default is not a choice. */
+function renderAheadOf(raw: Record<string, unknown>): { renderAhead: RenderAhead; renderAheadChosen?: true } {
+  const chosen = raw.renderAheadChosen === true
+  const value = raw.renderAhead
+  const known = value === 'off' || value === 'normal' || value === 'high'
+  if (chosen && known) return { renderAhead: value, renderAheadChosen: true }
+  if (value === 'normal' || value === 'high') return { renderAhead: value }
+  return { renderAhead: 'normal' }
 }
 
 const isProcessingThreads = (value: unknown): value is AudioSettings['processingThreads'] =>

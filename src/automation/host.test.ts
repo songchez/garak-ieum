@@ -60,7 +60,7 @@ describe('DAW host bounded reads', () => {
     expect(handler('get_state', {})).toMatchObject({ project: { meterMap: [{ bar: 0, beat: 0, numerator: 6, denominator: 8 }, { bar: 2, beat: 6, numerator: 7, denominator: 8 }] } })
     expect(handler('get_capabilities', {})).toMatchObject({
       units: { meter: expect.stringContaining('quarter-note length = numerator * 4 / denominator') },
-      unsupported: expect.arrayContaining(['time-signature changes through MCP']),
+      unsupported: expect.arrayContaining(['meter changes after bar 1 (project.setTimeSignature changes bar 1 only)']),
     })
   })
 
@@ -165,7 +165,7 @@ describe('DAW host bounded reads', () => {
     expect(handler('get_catalog', { kind: 'instruments' })).not.toHaveProperty('effects')
     expect(() => handler('get_catalog', { kind: ['effects'] })).toThrow(expect.objectContaining({ code: 'INVALID_REQUEST' }))
     const capabilities = handler('get_capabilities', {})
-    expect(capabilities).toMatchObject({ units: { pitch: expect.stringContaining('C3=60') }, unsupported: expect.arrayContaining(['composition-language execution', 'transport control']), commandCount: 33, commands: expect.arrayContaining([expect.objectContaining({ type: 'note.add' }), expect.objectContaining({ type: 'lane.set' })]) })
+    expect(capabilities).toMatchObject({ units: { pitch: expect.stringContaining('C3=60') }, unsupported: expect.arrayContaining(['composition-language execution', 'audio capture and device changes']), commandCount: 36, commands: expect.arrayContaining([expect.objectContaining({ type: 'note.add' }), expect.objectContaining({ type: 'lane.set' }), expect.objectContaining({ type: 'track.setInstrument' }), expect.objectContaining({ type: 'project.setTempo' })]) })
     expect((capabilities as { unsupportedCommands: string[] }).unsupportedCommands).not.toContain('midiFileIO')
     expect(() => handler('get_capabilities', { unexpected: true })).toThrow(expect.objectContaining({ code: 'INVALID_REQUEST' }))
     expect(() => handler('not_real' as DawMethod, {})).toThrow(expect.objectContaining({ code: 'METHOD_NOT_SUPPORTED' }))
@@ -229,5 +229,45 @@ describe('DAW host mutation boundary', () => {
     expect(handler('apply_edits', request([{ type: 'track.setPan', trackId: 'keys', pan: 0 }]))).toMatchObject({ changed: false, revision: 0, currentRevision: 0, persistence: 'saved' })
     expect(onMutation).not.toHaveBeenCalled()
     expect(session.getSnapshot().history.past).toHaveLength(0)
+  })
+})
+
+describe('transport and mix export', () => {
+  it('plays, stops at the start, seeks and reads state without an undo step', async () => {
+    const { session } = setup()
+    let playing = false
+    let beat = 4
+    const handler = createDawRequestHandler({
+      session, getRuntime: () => ({ ready: true, editsAllowed: false, blockedReason: null, persistence: 'saved' }),
+      getSelection: () => ({ focusedTrackId: null, trackIds: [], clipIds: [] }),
+      getTransport: () => ({ playing, beat, ready: true, sampleRate: 48000 }),
+      controlTransport: action => {
+        if (action.action === 'play') playing = true
+        if (action.action === 'stop') { playing = false; beat = 0 }
+        if (action.action === 'goToStart') beat = 0
+        if (action.action === 'seek') beat = action.beat
+        return { playing, beat, ready: true, sampleRate: 48000 }
+      },
+    })
+    await expect(handler('transport', { action: 'play' })).resolves.toMatchObject({ transport: { playing: true, beat: 4 } })
+    await expect(handler('transport', { action: 'seek', beat: 8 })).resolves.toMatchObject({ transport: { beat: 8 } })
+    await expect(handler('transport', { action: 'goToStart' })).resolves.toMatchObject({ transport: { playing: true, beat: 0 } })
+    await expect(handler('transport', { action: 'stop' })).resolves.toMatchObject({ transport: { playing: false, beat: 0 } })
+    await expect(handler('transport', { action: 'state' })).resolves.toMatchObject({ transport: { playing: false } })
+    expect(session.getSnapshot().revision).toBe(0)
+    expect(() => handler('transport', { action: 'seek', beat: -1 })).toThrow(/beat/)
+  })
+
+  it('returns the mix file path and refuses a render while the studio is busy', async () => {
+    const { session, runtime } = setup()
+    const handler = createDawRequestHandler({
+      session, getRuntime: () => runtime,
+      getSelection: () => ({ focusedTrackId: null, trackIds: [], clipIds: [] }),
+      getTransport: () => ({ playing: false, beat: 0, ready: true, sampleRate: 48000 }),
+      renderMix: request => ({ path: '/tmp/mix.wav', sampleRate: 48000, frames: 96000, bitDepth: request.bitDepth }),
+    })
+    await expect(handler('render_mix', { bitDepth: 24, fileName: '밤 산책' })).resolves.toMatchObject({ path: '/tmp/mix.wav', bitDepth: 24, frames: 96000 })
+    runtime.blockedReason = '녹음 중입니다.'
+    expect(() => handler('render_mix', {})).toThrow(expect.objectContaining({ code: 'DAW_BUSY' }))
   })
 })

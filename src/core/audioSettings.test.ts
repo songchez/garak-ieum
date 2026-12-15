@@ -56,11 +56,13 @@ describe('native device settings', () => {
   })
 
   it('normalizes processing threads and render-ahead', () => {
-    expect(DEFAULT_AUDIO_SETTINGS).toMatchObject({ processingThreads: 'auto', renderAhead: 'off' })
+    expect(DEFAULT_AUDIO_SETTINGS).toMatchObject({ processingThreads: 'auto', renderAhead: 'normal' })
     for (const value of ['auto', 0, 1, 2, 16] as const) expect(normalizeAudioSettings({ processingThreads: value }).processingThreads).toBe(value)
     for (const value of [-1, 17, 2.5, '4', null]) expect(normalizeAudioSettings({ processingThreads: value }).processingThreads).toBe('auto')
-    for (const value of ['off', 'normal', 'high'] as const) expect(normalizeAudioSettings({ renderAhead: value }).renderAhead).toBe(value)
-    for (const value of ['max', true, 2]) expect(normalizeAudioSettings({ renderAhead: value }).renderAhead).toBe('off')
+    for (const value of ['normal', 'high'] as const) expect(normalizeAudioSettings({ renderAhead: value }).renderAhead).toBe(value)
+    expect(normalizeAudioSettings({ renderAhead: 'off' }).renderAhead).toBe('normal')
+    expect(normalizeAudioSettings({ renderAhead: 'off', renderAheadChosen: true })).toMatchObject({ renderAhead: 'off', renderAheadChosen: true })
+    for (const value of ['max', true, 2]) expect(normalizeAudioSettings({ renderAhead: value }).renderAhead).toBe('normal')
   })
 
   it('normalizes device profiles: sorted bounded inputs, valid non-overlapping pairs, trimmed names', () => {

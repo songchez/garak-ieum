@@ -18,9 +18,10 @@ describe('external command contracts', () => {
   it('describes exactly the supported command discriminants and strict envelopes', () => {
     const types = COMMAND_METADATA.map(item => item.type)
     expect(new Set(types).size).toBe(types.length)
-    expect(types).toHaveLength(33)
+    expect(types).toHaveLength(36)
     for (const type of ['clip.setGain', 'clip.setFades', 'clip.setPitch', 'clip.setSustain', 'lane.set', 'lane.delete', 'lane.pedal', 'clip.setBendRange', 'note.add', 'note.update', 'note.delete', 'clip.setQuantize']) expect(types).toContain(type)
     expect(types).toContain('instrument.setParam'); expect(types).toContain('track.setInput')
+    expect(types).toEqual(expect.arrayContaining(['track.setInstrument', 'project.setTempo', 'project.setTimeSignature']))
     expect(COMMAND_REQUEST_SCHEMA).toMatchObject({ type: 'object', additionalProperties: false, required: ['projectId', 'expectedRevision', 'operationId', 'commands'] })
     expect(HISTORY_REQUEST_SCHEMA).toMatchObject({ additionalProperties: false })
     for (const item of COMMAND_METADATA) expect(item.inputSchema).toMatchObject({ additionalProperties: false, properties: { type: { const: item.type } } })
@@ -128,8 +129,11 @@ describe('external command contracts', () => {
     expect(parseCommand({ type: 'lane.pedal', clipId: 'c', pattern: 'perBar' })).toMatchObject({ pattern: 'perBar' })
     expect(parseCommand({ type: 'clip.setQuantize', clipId: 'c', grid: 1 / 3, swing: 60, strength: 80 })).toMatchObject({ grid: 1 / 3, swing: 60, strength: 80 })
     expect(parseCommand({ type: 'clip.setBendRange', clipId: 'c', semitones: 12 })).toMatchObject({ semitones: 12 })
+    expect(parseCommand({ type: 'track.setInstrument', trackId: 't', instrument: 'rhodes' })).toMatchObject({ instrument: 'rhodes' })
+    expect(parseCommand({ type: 'project.setTempo', bpm: 96, beat: 4 })).toMatchObject({ bpm: 96, beat: 4 })
+    expect(parseCommand({ type: 'project.setTimeSignature', numerator: 6, denominator: 8 })).toMatchObject({ numerator: 6, denominator: 8 })
     expect(COMMAND_UNSUPPORTED).not.toContain('midiFileIO')
-    expect(COMMAND_UNSUPPORTED).toEqual(['transport', 'recording', 'audioDeviceMutation', 'automation', 'tempoMap', 'timeSignature', 'audioRendering', 'audioAnalysis', 'codeEvaluation'])
+    expect(COMMAND_UNSUPPORTED).toEqual(['recording', 'audioDeviceMutation', 'automation', 'tempoMapPoints', 'meterMap', 'stemRendering', 'audioAnalysis', 'codeEvaluation'])
   })
 
   it.each([

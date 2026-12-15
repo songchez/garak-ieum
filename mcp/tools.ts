@@ -58,6 +58,23 @@ export function createGarakMcpServer(bridge: DawBridge): McpServer {
       description: '검증된 명령 묶음을 원자적으로 적용하고 Undo 하나로 기록합니다. list_instances의 instanceId, get_state의 projectId/revision과 새로운 operationId가 필요합니다. 재시도는 동일한 instanceId/operationId와 동일한 인자를 사용하세요. 새로고침 후 새 탭 ID로 과거 작업을 재전송하지 마세요. 응답 대기 실패·취소는 이미 완료된 편집을 되돌리지 않습니다. 임의 코드 실행은 지원하지 않습니다.' },
     { method: 'history', schema: HISTORY_REQUEST_SCHEMA, readOnly: false,
       description: '명시한 instanceId의 현재 revision을 확인해 Undo 또는 Redo 한 단계를 적용합니다. 별도 operationId가 필요하고 동일한 요청 재시도는 한 번만 적용합니다. 변경된 탭 ID나 revision이면 먼저 상태를 다시 조회하세요.' },
+    { method: 'transport', readOnly: false, schema: {
+      type: 'object', additionalProperties: false,
+      properties: {
+        action: { type: 'string', enum: ['play', 'stop', 'goToStart', 'seek', 'state'], description: 'play는 재생, stop은 정지하고 처음으로, goToStart는 재생 여부와 상관없이 처음으로, seek는 beat로 이동, state는 현재 재생 상태입니다.' },
+        beat: { type: 'number', minimum: 0, description: 'action이 seek일 때 이동할 박. 0이 곡의 시작입니다.' },
+        projectId: id,
+      },
+      required: ['action'],
+    }, description: '재생을 제어하거나 현재 재생 상태를 읽습니다. stop은 정지한 뒤 처음으로 돌아갑니다. goToStart는 재생을 유지한 채 플레이헤드만 처음으로 옮깁니다. seek의 beat는 0부터입니다. 프로젝트 편집이 아니므로 Undo에 쌓이지 않습니다. instanceId가 필요합니다.' },
+    { method: 'render_mix', readOnly: false, schema: {
+      type: 'object', additionalProperties: false,
+      properties: {
+        bitDepth: { type: 'integer', enum: [16, 24, 32], description: '16이 기본값입니다. 32는 잘리지 않는 float WAV입니다.' },
+        fileName: { type: 'string', minLength: 1, maxLength: 80, description: '확장자 없는 파일 이름. 데스크톱이 ~/GarakExports에 .wav로 저장합니다.' },
+        projectId: id,
+      },
+    }, description: '현재 프로젝트 믹스를 스테레오 WAV로 렌더하고 저장된 파일 경로를 반환합니다. 화면을 누르지 않아도 됩니다. 재생 중이면 렌더 동안 멈춥니다. 경로는 이 컴퓨터의 GarakExports 폴더입니다. instanceId가 필요합니다.' },
   ]
   for (const definition of definitions) {
     server.registerTool(definition.method, {

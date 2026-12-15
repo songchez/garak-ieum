@@ -318,8 +318,8 @@ export default function NativeAudioSettingsDialog({ engine, settings, project, b
                 {threadOptions(draft.processingThreads).map(value => <option key={String(value)} value={String(value)}>{value === 'auto' ? '자동' : value === 0 ? '끔' : `${value}개`}</option>)}
               </select>
             </Row>
-            <Row label="재생 트랙 미리 처리" hint="모니터링·녹음·연주 중이 아닌 트랙을 장치 버퍼 2개(보통)·4개(높음)만큼 미리 처리해 CPU 여유를 늘립니다. 그 트랙의 믹서·파라미터 변경은 그만큼 늦게 들립니다.">
-              <select aria-label="재생 트랙 미리 처리" value={draft.renderAhead} disabled={locked} onChange={event => patch({ renderAhead: event.target.value as AudioSettings['renderAhead'] })}>
+            <Row label="재생 트랙 미리 처리" hint="모니터링·녹음·연주 중이 아닌 트랙을 장치 콜백 밖에서 미리 처리합니다. 기본값은 보통(버퍼 2개)이고, 높음은 4개입니다. 그 트랙의 믹서·파라미터 변경은 그만큼 늦게 들립니다.">
+              <select aria-label="재생 트랙 미리 처리" value={draft.renderAhead} disabled={locked} onChange={event => patch({ renderAhead: event.target.value as AudioSettings['renderAhead'], renderAheadChosen: true })}>
                 <option value="off">끔</option><option value="normal">보통</option><option value="high">높음</option>
               </select>
             </Row>

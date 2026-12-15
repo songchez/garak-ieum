@@ -1,7 +1,8 @@
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process'
 import { createHash, randomUUID } from 'node:crypto'
 import { mkdir, mkdtemp, readFile, realpath, rename, rm, stat, writeFile } from 'node:fs/promises'
-import { dirname, extname, join, resolve, sep } from 'node:path'
+import { homedir } from 'node:os'
+import { basename, dirname, extname, join, resolve, sep } from 'node:path'
 import { readPcmTransfer } from './pcmTransfer.js'
 import { decodeSnapshotFrame, peekSnapshotResponse, SNAPSHOT_RESPONSE_MARK } from './snapshotFrame.js'
 
@@ -16,6 +17,8 @@ export interface NativeAudioOptions {
   allowInput(): Promise<boolean>
   /** Explicit test harness only. Never inferred from failure to open hardware. */
   testClock?: boolean
+  /** Where render_mix leaves a WAV. Defaults to ~/GarakExports. The renderer never chooses the directory. */
+  exportsDirectory?: string
 }
 interface CatalogEntry { pluginId: string; classId: string; path: string; name: string; vendor: string; version?: string; isInstrument: boolean; category?: string }
 const MAX_MESSAGE_BYTES = 64 * 1024 * 1024
@@ -33,6 +36,25 @@ function text(value: unknown, label: string, max = 256): string {
   if (typeof value !== 'string' || !value.length || value.length > max || value.includes('\0')) throw new Error(`Invalid ${label}.`)
   return value
 }
+/** A file name only. Slashes and the directory stay on this side of the bridge. */
+export function exportWavName(value: unknown): string {
+  const raw = typeof value === 'string' ? value : 'mix'
+  const base = raw.split(/[/\\]/).pop() ?? 'mix'
+  const cleaned = base.replace(/[\\/:*?"<>|\0]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 80)
+  const stem = cleaned.replace(/\.wav$/i, '').replace(/^\.+$/, '').trim() || 'mix'
+  return `${stem}.wav`
+}
+
+async function uniqueExportPath(directory: string, fileName: string): Promise<string> {
+  await mkdir(directory, { recursive: true })
+  const stem = fileName.replace(/\.wav$/i, '')
+  for (let index = 1; index < 1000; index += 1) {
+    const target = join(directory, `${stem}${index === 1 ? '' : ` (${index})`}.wav`)
+    try { await stat(target) } catch { return target }
+  }
+  throw new Error('내보낼 WAV 파일 이름을 만들지 못했습니다.')
+}
+
 function integer(value: unknown, min: number, max: number, label: string): number {
   if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < min || value > max) throw new Error(`Invalid ${label}.`)
   return value
@@ -409,9 +431,16 @@ export class NativeAudioService {
     }
     if (method === 'render.wav') {
       const path = join(this.directory, `${randomUUID()}.wav`)
+      const deliver = params.deliver === 'file'
       try {
-        const result = record(await this.send(method, { ...params, timeline: await this.resolveTimeline(params.timeline), path }, 10 * 60_000), 'render')
+        const result = record(await this.send(method, { ...params, deliver: undefined, fileName: undefined, timeline: await this.resolveTimeline(params.timeline), path }, 10 * 60_000), 'render')
         const info = await stat(path)
+        if (deliver) {
+          const kept = await uniqueExportPath(this.options.exportsDirectory ?? join(homedir(), 'GarakExports'), exportWavName(params.fileName))
+          await writeFile(kept, await readFile(path))
+          const { path: _path, ...metadata } = result
+          return { ...metadata, path: kept, fileName: basename(kept) }
+        }
         if (info.size > MAX_PCM_BYTES) throw new Error('WAV 파일이 전송 크기 한도를 넘었습니다.')
         const { path: _path, ...metadata } = result
         return { ...metadata, data: new Uint8Array(await readFile(path)) }

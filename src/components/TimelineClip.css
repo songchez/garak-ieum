@@ -1,10 +1,12 @@
 /* Region display. Selectors are prefixed with .track-lane to outrank the legacy .timeline-clip rules in styles.css. */
-.track-lane .timeline-clip{--clip-gray:#6b6b6b;--clip-text:var(--text-primary);--clip-preview-color:color-mix(in srgb,var(--clip-color) 25%,var(--text-primary));background:color-mix(in srgb,var(--clip-color) 26%,var(--surface-canvas));border:1px solid color-mix(in srgb,var(--clip-color) 42%,var(--surface-canvas));color:var(--clip-text);min-width:0;border-radius:1px;box-sizing:border-box}
-.track-lane .timeline-clip .clip-title{position:relative;gap:4px}
+.track-lane .timeline-clip{--clip-gray:#6b6b6b;--clip-text:var(--text-primary);--clip-preview-color:color-mix(in srgb,var(--clip-color) 62%,var(--text-primary));display:flex;flex-direction:column;background:color-mix(in srgb,var(--clip-color) 26%,var(--surface-canvas));border:1px solid color-mix(in srgb,var(--clip-color) 42%,var(--surface-canvas));color:var(--clip-text);min-width:0;border-radius:1px;box-sizing:border-box}
+.track-lane .timeline-clip .clip-title{position:relative;flex:0 0 auto;gap:4px}
 .track-lane .timeline-clip .clip-title>span:first-of-type{overflow:hidden;text-overflow:ellipsis;padding-right:12px}
-.track-lane .timeline-clip .clip-preview{color:var(--clip-preview-color)}
+.track-lane .timeline-clip .clip-preview{color:var(--clip-preview-color);flex:1 1 auto;height:auto;min-height:6px}
 /* A region's border must not squeeze the waveform/note time axis inwards by two pixels. */
 .track-lane .timeline-clip .clip-preview,.clip-loop-content .clip-preview{position:relative;margin-left:-1px;width:calc(100% + 2px)}
+.track-lane .timeline-clip .clip-preview svg,.clip-loop-content .clip-preview svg{display:block;width:100%;height:100%}
+.row-compact .track-lane .timeline-clip .clip-title{height:12px}
 .midi-preview{position:absolute;top:0;display:block;height:100%;pointer-events:none}
 
 /* Selected = lighter track fill, with foreground chosen from that fill (V-03). */

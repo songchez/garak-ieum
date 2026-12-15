@@ -115,15 +115,15 @@ pnpm desktop:dev
 2. 헤더 오른쪽의 **AI 연결** 버튼을 엽니다.
 3. 브리지 주소 **`ws://127.0.0.1:47831/bridge`**와 서버에 설정한 연결 키를 입력합니다.
 4. **연결**을 누르고 상태가 **연결됨**으로 바뀌는지 확인합니다. 서버의 인증 응답 전에는 연결 완료로 표시하지 않습니다.
-5. **AI 편집 허용**은 기본적으로 꺼져 있습니다. 그 상태로 조회·미리 보기를 확인한 뒤, 실제 적용과 Undo/Redo를 허용하려면 이 항목을 켭니다. 연결 창의 **설정 JSON 복사**는 현재 브리지 주소와 연결 키를 넣은 `mcpServers` JSON을 클립보드에 넣습니다.
+5. **AI 편집 허용**은 처음에는 꺼져 있습니다. 한 번 켜거나 끄면 그 선택을 이 기기에 기억합니다. 연결 창의 **설정 JSON 복사**는 현재 브리지 주소와 연결 키를 넣은 `mcpServers` JSON을 클립보드에 넣습니다.
 
-AI 연결 창의 **닫기**는 창만 닫습니다. 접속을 끝내려면 **연결 해제**를 누릅니다. 키는 저장소에 보관하지 않으며, 앱을 다시 연 뒤에는 다시 입력해 연결해야 합니다.
+AI 연결 창의 **닫기**는 창만 닫습니다. 접속을 끝내려면 **연결 해제**를 누릅니다. 연결에 성공하면 이 기기가 주소와 연결 키를 기억해, 앱을 다시 열면 같은 브리지로 자동 연결합니다. **연결 해제**는 기억한 키를 지웁니다. 프로젝트를 새로 만들거나 다른 프로젝트로 옮겨도 연결은 유지되고, 이후 조회는 지금 열린 프로젝트를 반환합니다.
 
 설치형 앱과 `pnpm desktop:dev`가 띄운 창은 `garak://app`으로 연결합니다. 브리지는 예전 로컬 렌더러 주소(`http://127.0.0.1:5173`, `http://localhost:5173`, `http://127.0.0.1:4173`, `http://localhost:4173`)도 계속 받습니다. 그 밖의 포트, LAN 주소, `file://`, 공개 HTTPS origin은 거절합니다.
 
 ## 4. 도구와 지원 명령
 
-### MCP 도구 11개
+### MCP 도구 13개
 
 | 도구 | 역할 |
 |---|---|
@@ -138,19 +138,22 @@ AI 연결 창의 **닫기**는 창만 닫습니다. 접속을 끝내려면 **연
 | `midi_inspect` | 파일을 바꾸지 않고 트랙·채널·템포·박자·컨트롤러 요약을 반환 |
 | `midi_import` | 서버에서 SMF를 파싱하고 `clip.addMidi`와 레인 명령으로 한 번에 적용 |
 | `lane_get` | 한 MIDI 리전의 컨트롤러·서스테인 포인트를 페이지처럼 제한해 조회 |
+| `transport` | 재생·정지·처음으로·플레이헤드 이동, 그리고 현재 재생 상태. 프로젝트 Undo에는 쌓이지 않음 |
+| `render_mix` | 현재 믹스를 스테레오 WAV로 렌더하고 `~/GarakExports`의 파일 경로를 반환. 재생 중이면 렌더 동안 멈춤 |
 
 **`apply_edits`와 `history`에는 `instanceId`가 필수입니다.** 먼저 `list_instances`로 연결된 탭의 실제 ID를 확인하고, 그 ID로 `get_state`를 조회한 뒤 편집에 같은 ID를 전달합니다. 조회 도구와 `preview_edits`만 연결된 탭이 정확히 하나일 때 `instanceId`를 생략할 수 있습니다. 두 개 이상이면 모든 후속 요청에 대상을 명시합니다. 트랙 이름·번호로 대상을 추정하지 말고 조회 결과의 ID를 사용합니다.
 
 앱을 새로고침하면 새로운 `instanceId`가 생깁니다. 이전 ID로 재시도한 편집은 `INSTANCE_NOT_FOUND`로 거절되어 새 탭에 자동 적용되지 않습니다. `projectId`와 revision 숫자가 우연히 같아도 새 탭은 이전 작업의 중복 방지 캐시를 이어받지 않으므로, **과거 요청의 `instanceId`만 새 값으로 바꿔 재전송하지 않습니다.**
 
-### 현재 적용 가능한 명령 33개
+### 현재 적용 가능한 명령 36개
 
 | 그룹 | 명령 |
 |---|---|
 | 트랙 생성·이름·삭제 | `track.create`, `track.rename`, `track.delete` |
 | 트랙 믹싱·상태 | `track.setVolumeDb`, `track.adjustVolumeDb`, `track.setPan`, `track.setMute`, `track.setSolo` |
 | 트랙 입력 | `track.setInput` (오디오 트랙, 물리 채널 1–2개와 채널 이름 `label`, `null` = 기본 입력) |
-| 악기 파라미터 | `instrument.setParam` |
+| 악기 변경·파라미터 | `track.setInstrument`, `instrument.setParam` |
+| 템포·박자 | `project.setTempo`, `project.setTimeSignature` |
 | MIDI 생성 | `clip.addMidi` |
 | 리전 편집·상태 | `clip.rename`, `clip.move`, `clip.delete`, `clip.repeat`, `clip.setMute`, `clip.setTranspose` |
 | 리전 게인·페이드·피치·페달 | `clip.setGain`, `clip.setFades`, `clip.setPitch`, `clip.setSustain` |
@@ -159,6 +162,13 @@ AI 연결 창의 **닫기**는 창만 닫습니다. 접속을 끝내려면 **연
 | 내장 인서트 이펙트 | `effect.add`, `effect.setParam`, `effect.remove`, `effect.setEnabled` |
 
 `track.create`의 악기 트랙에는 `initialClip`으로 첫 MIDI 리전을 함께 만들 수 있습니다. 새 트랙과 음표를 한 번의 적용·Undo로 처리할 때 유용합니다. 같은 revision과 요청에서는 미리 보기·적용의 생성 ID가 일치합니다. 다만 미리 보기는 객체를 만들지 않으므로, 다음 편집은 실제 적용이 성공한 응답의 `createdIds`를 사용합니다.
+
+- `track.setInstrument { trackId, instrument }`: 이미 만든 악기 트랙의 악기를 바꿉니다. `get_catalog`의 악기 ID만 받습니다. 파라미터는 그 악기의 기본값으로 돌아가고, 리전과 믹서는 남습니다. 같은 악기를 다시 지정하면 파라미터를 지우지 않습니다. 오디오 트랙은 `TYPE_MISMATCH`입니다.
+- `instrument.setParam`의 값이 범위를 벗어나면 오류 문장에 허용 범위(또는 허용 값 목록)가 들어 있습니다. 값은 자르지 않습니다.
+- `project.setTempo { bpm, beat? }`: 템포는 30–300입니다. 템포 맵이 없으면 곡 전체 템포이고, 맵이 있으면 `beat`(기본 0)에 적용 중인 점을 바꿉니다. 점을 추가하거나 지우지는 않습니다.
+- `project.setTimeSignature { numerator, denominator }`: 마디 1의 박자입니다. 분모는 2·4·8·16이고, 그 뒤 박자 변경은 같은 마디 번호에 남습니다. 음표의 박 위치는 움직이지 않습니다.
+- `transport { action, beat? }`: `play`, `stop`(정지하고 처음으로), `goToStart`(재생은 유지한 채 처음으로), `seek`(beat), `state`. `get_state`의 `transport`와 같은 모양을 반환합니다.
+- `render_mix { bitDepth?, fileName? }`: 비트 깊이는 16(기본)·24·32(float)입니다. 데스크톱이 `~/GarakExports`에 WAV를 쓰고 `{ path, sampleRate, frames, bitDepth }`를 반환합니다. 파일 경로는 앱이 정하며, 요청으로 디렉터리를 지정할 수 없습니다.
 
 `clip.move`는 같은 종류의 리전을 받을 수 있는 트랙 사이에서 동작하며 겹침을 유지합니다. `clip.repeat.count`는 원본 외에 만드는 **추가 사본 수**이고, `startBeat`를 생략하면 원본 리전 끝부터 길이만큼 간격을 두고 배치합니다. `clip.setTranspose`는 MIDI 리전의 비파괴 이조입니다. 오디오 리전의 음높이는 `clip.setPitch`를 씁니다.
 
@@ -445,7 +455,7 @@ CLI 서버의 기본 응답 대기 시간은 **10초**이며, 브리지 구현�
 
 ## 9. 현재 지원 경계와 검증
 
-UI 편집과 MCP 편집은 같은 `ProjectSession`을 사용하지만, **기존 UI의 모든 기능이 MCP에 노출된 것은 아닙니다.** 이 문서의 11개 도구·33개 명령이 현재 연결 범위입니다. `get_capabilities`의 `commandCount`와 `unsupportedCommands`가 코드의 `COMMAND_METADATA`·`COMMAND_UNSUPPORTED`와 같습니다. MIDI 파일 입출력은 명령이 아니라 `midi_export`·`midi_inspect`·`midi_import` 도구입니다.
+UI 편집과 MCP 편집은 같은 `ProjectSession`을 사용하지만, **기존 UI의 모든 기능이 MCP에 노출된 것은 아닙니다.** 이 문서의 13개 도구·36개 명령이 현재 연결 범위입니다. `get_capabilities`의 `commandCount`와 `unsupportedCommands`가 코드의 `COMMAND_METADATA`·`COMMAND_UNSUPPORTED`와 같습니다. MIDI 파일 입출력은 명령이 아니라 `midi_export`·`midi_inspect`·`midi_import` 도구입니다. 재생은 `transport`, 믹스 파일은 `render_mix`입니다.
 
 현재 MCP에서 지원하지 않는 항목:
 
