@@ -164,7 +164,7 @@ describe('MCP stdio → loopback → DAW integration', () => {
     await client.connect(transport)
     const tools = await client.listTools()
     expect(tools.tools.map(tool => tool.name).sort()).toEqual(['apply_edits', 'get_capabilities', 'get_catalog', 'get_state', 'history', 'lane_get', 'list_instances', 'midi_export', 'midi_import', 'midi_inspect', 'preview_edits', 'render_mix', 'transport'])
-    expect(client.getServerVersion()).toMatchObject({ name: 'garak-ieum', version: '0.3.9' })
+    expect(client.getServerVersion()).toMatchObject({ name: 'garak-ieum', version: '0.3.10' })
     const applySchema = tools.tools.find(tool => tool.name === 'apply_edits')!.inputSchema
     expect(applySchema.required).toContain('expectedRevision')
     expect(applySchema.required).toContain('instanceId')
