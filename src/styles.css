@@ -85,7 +85,7 @@
 @media(max-width:780px){.studio-body>.library,.studio-body>.file-browser{display:none}.zoom-control{padding-left:6px;gap:0}.footer-caption{display:none}.bottom-panel{height:270px}.editor-selection small{display:none}.editor-toolbar{gap:10px}.editor-tabs{gap:13px}}
 @media(max-height:760px){.bottom-panel{height:252px}}
 .zoom-group{display:inline-flex;align-items:center;gap:1px;padding:0 2px;height:24px;border:1px solid var(--border-default);border-radius:5px;background:var(--surface-panel-soft);color:var(--text-muted);flex-shrink:0}.zoom-group button{display:grid;place-items:center;width:20px;height:20px;border-radius:3px;color:var(--text-secondary);padding:0}.zoom-group button:hover:not(:disabled){background:var(--ink-21);color:var(--ink-87)}.zoom-axis{display:grid;place-items:center;width:14px;color:var(--text-muted)}.zoom-axis--sep{margin-left:3px;padding-left:3px;border-left:1px solid var(--border-subtle);width:18px}.zoom-group button:last-child{margin-left:3px}.editor-actions .zoom-group{margin-right:8px}
-.row-compact .clip-preview{display:none}.row-compact .timeline-clip{top:4px;height:calc(var(--row-h) - 9px)}.row-compact .clip-title{height:100%;border-bottom:0}
+.row-compact .clip-preview{display:block;padding:0}.row-compact .timeline-clip{top:4px;height:calc(var(--row-h) - 9px)}.row-compact .clip-title{height:12px;border-bottom:0}
 .row-large .clip-title{height:24px;font-size:9px}.row-large .clip-preview{height:calc(var(--row-h) - 42px)}
 
 /* Search fields suppress the native input outline; keep their shared keyboard focus visible. */
