@@ -76,6 +76,16 @@
 .pl-button--primary { border-color: var(--accent); background: var(--accent); color: var(--on-accent); }
 .pl-button--primary:hover:not(:disabled) { border-color: var(--accent-hover); background: var(--accent-hover); color: var(--on-accent); }
 .pl-open-button { min-width: 144px; }
+.pl-dialog-backdrop { position: fixed; inset: 0; z-index: 80; display: grid; place-items: center; padding: 24px; background: color-mix(in srgb, var(--surface-base) 55%, transparent); }
+.pl-dialog { width: min(420px, 100%); display: flex; flex-direction: column; gap: 14px; padding: 22px; border: 1px solid var(--border-strong); border-radius: 10px; background: var(--surface-panel); box-shadow: 0 16px 40px color-mix(in srgb, var(--text-primary) 16%, transparent); }
+.pl-dialog h2 { margin: 0; font-size: 15px; font-weight: 650; letter-spacing: -.02em; }
+.pl-dialog p { margin: 0; color: var(--text-secondary); font-size: 12px; line-height: 1.6; }
+.pl-dialog-field { display: flex; flex-direction: column; gap: 6px; color: var(--text-muted); font-size: 10px; }
+.pl-dialog-field input { height: 34px; padding: 0 10px; border: 1px solid var(--border-strong); border-radius: 5px; background: var(--surface-input); color: var(--text-primary); font-size: 13px; }
+.pl-dialog-error { color: var(--danger, #c4473a) !important; }
+.pl-dialog-actions { display: flex; justify-content: flex-end; gap: 8px; }
+.pl-button--danger { border-color: var(--danger, #c4473a); background: var(--danger, #c4473a); color: var(--on-accent, #fff); }
+.pl-button--danger:hover:not(:disabled) { filter: brightness(1.05); }
 .project-launcher button:disabled { cursor: default; opacity: .45; }
 .project-launcher button:focus-visible, .project-launcher [data-selectable-text]:focus-visible { outline: 2px solid var(--focus); outline-offset: 3px; }
 .pl-notice, .pl-error { display: flex; align-items: flex-start; gap: 9px; padding: 11px 12px; margin-bottom: 16px; border: 1px solid var(--border-default); border-radius: 5px; background: var(--surface-panel); color: var(--text-secondary); font-size: 10px; line-height: 1.6; }

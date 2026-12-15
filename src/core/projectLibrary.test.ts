@@ -1,7 +1,7 @@
 import { IDBFactory, IDBKeyRange, IDBObjectStore } from 'fake-indexeddb'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createEmptyProject, createTrack, uid } from './project'
-import { createLocalProject, importAsNewLocalProject } from './projectLibrary'
+import { createLocalProject, deleteLocalProject, duplicateLocalProject, importAsNewLocalProject, renameLocalProject } from './projectLibrary'
 import { PROJECT_TEMPLATES } from './projectTemplates'
 import { exportProjectBundle, listProjects, loadProject, saveStoredProject, type StoredProject } from './storage'
 import type { AudioAsset, AudioClip, MidiClip } from './types'
@@ -93,6 +93,27 @@ describe('project launcher creation and import', () => {
       expect(await listProjects()).toEqual(before)
     }
     expect((await loadProject(existing.id))?.project).toEqual(existing)
+  })
+
+  it('renames, duplicates and deletes a saved project without touching the others', async () => {
+    const original = await createLocalProject()
+    original.name = '밤 산책'
+    original.tracks = [createTrack('instrument', 'keys')]
+    await saveStoredProject({ project: original, assets: [] })
+    const renamed = await renameLocalProject(original.id, '  새벽 산책  ')
+    expect(renamed.name).toBe('새벽 산책')
+    expect((await loadProject(original.id))?.project.name).toBe('새벽 산책')
+    const copy = await duplicateLocalProject(original.id)
+    expect(copy.id).not.toBe(original.id)
+    expect(copy.name).toBe('새벽 산책 사본')
+    expect(copy.tracks[0].id).toBe(original.tracks[0].id)
+    expect((await loadProject(copy.id))?.project.name).toBe('새벽 산책 사본')
+    await deleteLocalProject(original.id)
+    expect(await loadProject(original.id)).toBeNull()
+    expect((await loadProject(copy.id))?.project.name).toBe('새벽 산책 사본')
+    expect((await listProjects()).map(row => row.id)).toEqual([copy.id])
+    await expect(renameLocalProject(original.id, '없는 곡')).rejects.toThrow(/찾지 못했/)
+    await expect(renameLocalProject(copy.id, '   ')).rejects.toThrow(/1–512/)
   })
 
   it.each(['create', 'import'] as const)('rejects %s if the storage transaction fails and keeps existing projects', async action => {
