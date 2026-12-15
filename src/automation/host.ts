@@ -7,7 +7,7 @@ import { bendRangeOf, controllerKeys, isControllerKey } from '../core/controller
 import { lanePoints, summarizePoints } from '../core/laneEdit'
 import { MAX_MIDI_EXPORT_BRIDGE_BYTES, exportProjectMidi, midiBytesToBase64, selectMidiExport } from '../core/midiExport'
 import { sustainSpans } from '../core/sustain'
-import type { MidiClip, Project, Track, TransportSnapshot } from '../core/types'
+import type { MidiClip, Project, RenderBitDepth, Track, TransportSnapshot } from '../core/types'
 import { monitorModeOf } from '../core/trackActions'
 import { sendsOf } from '../core/sends'
 import { meterMapOf } from '../core/meterMap'
@@ -31,6 +31,21 @@ export interface DawHostOptions {
   getRuntime: () => DawRuntime
   /** Called after the project transaction has committed; audio/storage remain separate lifecycles. */
   onMutation?: (summary: string) => void
+  /** Playback. Absent in a headless preview; the method then reports that transport is unavailable. */
+  controlTransport?: (action: TransportControl) => Promise<TransportSnapshot> | TransportSnapshot
+  /** Offline mix to a WAV file on this computer. Returns the path the desktop host wrote. */
+  renderMix?: (request: { bitDepth: RenderBitDepth; fileName?: string }) => Promise<MixRenderResult> | MixRenderResult
+}
+
+export type TransportControl =
+  | { action: 'play' | 'stop' | 'goToStart' | 'state' }
+  | { action: 'seek'; beat: number }
+
+export interface MixRenderResult {
+  path: string
+  sampleRate: number
+  frames: number
+  bitDepth: RenderBitDepth
 }
 
 const units = {
@@ -46,10 +61,13 @@ const units = {
   sends: "kind 'return' is an aux (return) track: no regions or inputs, its own effect chain, output to the master. sends (read-only) lists an audio/instrument track's aux sends: returnId, level (linear gain 0..2 like volume, 0 = off), levelDb (null = silence), pre (true = pre-fader, false = post-fader). Returns have no sends.",
 }
 const unsupported = [
-  'audio capture and device changes', 'transport control', 'audio asset transfer',
-  'effective playback-note queries', 'piano-roll note selection', 'automation', 'tempo maps',
-  'time-signature changes through MCP', 'editing sends/returns through MCP (read-only) and sidechain', 'external VST/AU/CLAP',
-  'audio analysis and audition/render jobs', 'composition-language execution',
+  'audio capture and device changes', 'audio asset transfer',
+  'effective playback-note queries', 'piano-roll note selection', 'automation',
+  'tempo-map points other than the tempo at a beat (project.setTempo)',
+  'meter changes after bar 1 (project.setTimeSignature changes bar 1 only)',
+  'editing sends/returns through MCP (read-only) and sidechain', 'external VST/AU/CLAP',
+  'bounce, freeze and stem export (render_mix writes the stereo mix)',
+  'audio analysis', 'composition-language execution',
   'selective undo of a non-latest transaction',
 ]
 
@@ -225,6 +243,8 @@ export function createDawRequestHandler(options: DawHostOptions) {
           '음표는 note.add, note.update, note.delete로 고칩니다. clip.setQuantize는 비파괴 재생 퀀타이즈입니다.',
           'MIDI 파일은 MCP 도구 midi_export, midi_inspect, midi_import가 다룹니다. 가져오기는 clip.addMidi와 레인 명령을 한 번의 Undo로 적용합니다.',
           'get_state의 sustain과 controllers는 기본적으로 개수와 범위 요약입니다. 전체 포인트는 laneDetail:"full" 또는 lane_get을 사용합니다.',
+          'transport는 play, stop(정지하고 처음으로), goToStart(재생 여부와 상관없이 처음으로), seek, state입니다. get_state의 transport와 같습니다.',
+          'render_mix는 현재 믹스를 WAV 파일로 쓰고 경로를 반환합니다. 재생 중이면 렌더 동안 멈춥니다. 트랙 악기 변경은 track.setInstrument입니다.',
         ],
       }
     }
@@ -270,6 +290,18 @@ export function createDawRequestHandler(options: DawHostOptions) {
       }
       return { projectId: project.id, revision: snapshot.revision, trackCount: exported.trackCount, noteCount: exported.noteCount, byteSize: exported.bytes.byteLength, base64: midiBytesToBase64(exported.bytes) }
     }
+    if (method === 'transport') {
+      const action = parseTransport(params, project.id)
+      if (!options.controlTransport) throw new DomainError('METHOD_NOT_SUPPORTED', '이 작업실에는 재생 제어가 연결되어 있지 않습니다.')
+      if (runtime.blockedReason && action.action !== 'state') throw new DomainError('DAW_BUSY', runtime.blockedReason)
+      return Promise.resolve(options.controlTransport(action)).then(transport => ({ projectId: project.id, revision: snapshot.revision, transport }))
+    }
+    if (method === 'render_mix') {
+      const request = parseRender(params, project.id)
+      if (!options.renderMix) throw new DomainError('METHOD_NOT_SUPPORTED', '믹스 파일 내보내기는 데스크톱 앱의 오디오 엔진에서만 파일 경로를 반환합니다.')
+      if (runtime.blockedReason) throw new DomainError('DAW_BUSY', runtime.blockedReason)
+      return Promise.resolve(options.renderMix(request)).then(rendered => ({ projectId: project.id, revision: snapshot.revision, ...rendered }))
+    }
     if (method === 'preview_edits') return options.session.preview(params as unknown as CommandRequest)
     if (method === 'apply_edits' || method === 'history') {
       if (!runtime.editsAllowed) throw new DomainError('READ_ONLY', 'AI 연결 창에서 편집 허용을 켜야 프로젝트를 바꿀 수 있습니다.')
@@ -288,4 +320,29 @@ export function createDawRequestHandler(options: DawHostOptions) {
     }
     throw new DomainError('METHOD_NOT_SUPPORTED', '지원하지 않는 DAW 명령입니다.')
   }
+}
+
+function parseTransport(params: BridgeParams, projectId: string): TransportControl {
+  const query = object(params, ['action', 'beat', 'projectId'])
+  const requested = identifier(query.projectId, 'projectId')
+  if (requested !== undefined && requested !== projectId) throw new DomainError('PROJECT_MISMATCH', '현재 열린 프로젝트가 요청한 프로젝트와 다릅니다.', { projectId })
+  const action = query.action
+  if (action === 'seek') {
+    const beat = query.beat
+    if (typeof beat !== 'number' || !Number.isFinite(beat) || beat < 0 || beat > COMMAND_LIMITS.maxBeat) throw new DomainError('INVALID_ARGUMENT', `beat는 0–${COMMAND_LIMITS.maxBeat} 숫자여야 합니다.`)
+    return { action: 'seek', beat }
+  }
+  if (action === 'play' || action === 'stop' || action === 'goToStart' || action === 'state') return { action }
+  throw new DomainError('INVALID_ARGUMENT', 'action은 play, stop, goToStart, seek, state 중 하나여야 합니다.')
+}
+
+function parseRender(params: BridgeParams, projectId: string): { bitDepth: RenderBitDepth; fileName?: string } {
+  const query = object(params, ['bitDepth', 'fileName', 'projectId'])
+  const requested = identifier(query.projectId, 'projectId')
+  if (requested !== undefined && requested !== projectId) throw new DomainError('PROJECT_MISMATCH', '현재 열린 프로젝트가 요청한 프로젝트와 다릅니다.', { projectId })
+  const bitDepth = query.bitDepth === undefined ? 16 : query.bitDepth
+  if (bitDepth !== 16 && bitDepth !== 24 && bitDepth !== 32) throw new DomainError('INVALID_ARGUMENT', 'bitDepth는 16, 24, 32 중 하나여야 합니다.')
+  if (query.fileName === undefined) return { bitDepth }
+  if (typeof query.fileName !== 'string' || !query.fileName.trim() || query.fileName.length > 80) throw new DomainError('INVALID_ARGUMENT', 'fileName은 1–80자여야 합니다.')
+  return { bitDepth, fileName: query.fileName.trim() }
 }

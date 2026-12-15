@@ -6,7 +6,7 @@ export const DEFAULT_BRIDGE_URL = `ws://127.0.0.1:${DEFAULT_BRIDGE_PORT}/bridge`
 export const DEFAULT_AI_EDITS_ALLOWED = false
 export const MAX_BRIDGE_MESSAGE_BYTES = 512 * 1024
 export const MAX_BRIDGE_REQUEST_MS = 30_000
-export const DAW_METHODS = ['get_state', 'get_catalog', 'get_capabilities', 'lane_get', 'midi_export', 'preview_edits', 'apply_edits', 'history'] as const
+export const DAW_METHODS = ['get_state', 'get_catalog', 'get_capabilities', 'lane_get', 'midi_export', 'preview_edits', 'apply_edits', 'history', 'transport', 'render_mix'] as const
 export type DawMethod = typeof DAW_METHODS[number]
 export type BridgeParams = Record<string, unknown>
 

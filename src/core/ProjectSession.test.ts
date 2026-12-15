@@ -486,4 +486,19 @@ describe('music-domain edits', () => {
     session.dispatch({ type: 'undo' })
     expect(session.getSnapshot().history.present).toEqual(original)
   })
+
+  it('changes an instrument after creation, sets tempo and the opening time signature, and names the parameter range', () => {
+    const session = new ProjectSession(fixture())
+    const track = session.getSnapshot().history.present.tracks[0]
+    track.instrumentParams = { cutoff: 0.4 }
+    session.execute(request(session, [{ type: 'track.setInstrument', trackId: 'keys', instrument: 'rhodes' }], 'instrument'))
+    const changed = session.getSnapshot().history.present.tracks[0]
+    expect(changed.instrument).toBe('rhodes')
+    expect(changed.clips).toHaveLength(1)
+    expect(changed.instrumentParams.cutoff).not.toBe(0.4)
+    session.execute(request(session, [{ type: 'project.setTempo', bpm: 96 }, { type: 'project.setTimeSignature', numerator: 3, denominator: 4 }], 'tempo'))
+    expect(session.getSnapshot().history.present).toMatchObject({ bpm: 96, timeSignature: { numerator: 3, denominator: 4 }, beatsPerBar: 3 })
+    expect(() => session.execute(request(session, [{ type: 'track.setInstrument', trackId: 'audio', instrument: 'keys' }], 'audio-instrument'))).toThrow(expect.objectContaining({ code: 'TYPE_MISMATCH' }))
+    expect(() => session.execute(request(session, [{ type: 'instrument.setParam', trackId: 'keys', paramId: 'tone', value: 99 }], 'range'))).toThrow(/허용 범위: -1–1/)
+  })
 })

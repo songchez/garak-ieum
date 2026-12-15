@@ -68,7 +68,7 @@ import { ProjectSession } from './core/ProjectSession'
 import { HistoryGestureContext } from './core/historyGesture'
 import { createDawRequestHandler } from './automation/host'
 import { DawBridgeClient, type DawBridgeHandler } from './automation/bridgeClient'
-import { DEFAULT_AI_EDITS_ALLOWED } from './automation/protocol'
+import { DomainError } from './core/commands'
 import { checkForUpdatesManually, updatesMenuAvailable } from './components/UpdateBanner'
 import { getDesktopBridge, isDesktopApp, openExportFolder, saveExport } from './platform/desktop'
 import { FREEZE_ASSET_PREFIX, freezeSignature, freezeStatus, unusedFreezeAssets } from './core/freeze'
@@ -154,11 +154,19 @@ export interface StudioAppProps {
   /** Asked when the final save before leaving fails; the shell shows the choice outside the inert editor. */
   onSaveFailed?(message:string):Promise<SaveFailedChoice>
   registerProjectSave(save:()=>Promise<void>):()=>void
+  /** Lives in the shell so a new project does not drop the paired bridge. */
+  bridgeClient:DawBridgeClient
+  instanceId:string
+  aiEditsAllowed:boolean
+  onAiEditsAllowed(allowed:boolean):void
+  registerBridgeHandler(handler:DawBridgeHandler):()=>void
+  onRememberPairing(pairing:{url:string;token:string}):void
+  onForgetPairing():void
 }
 
 export type SaveFailedChoice='file'|'discard'|'cancel'
 
-export default function App({projectId,navigating,navigationError,onHome,onNew,onOpenProject,registerNavigationGuard,registerProjectSave,onSaveFailed}:StudioAppProps){
+export default function App({projectId,navigating,navigationError,onHome,onNew,onOpenProject,registerNavigationGuard,registerProjectSave,onSaveFailed,bridgeClient,instanceId,aiEditsAllowed,onAiEditsAllowed,registerBridgeHandler,onRememberPairing,onForgetPairing}:StudioAppProps){
   const desktop=isDesktopApp()
   const headerLocation=useHeaderLocation()
   const [commandSession]=useState(()=>new ProjectSession({...createEmptyProject(),id:projectId}))
@@ -237,9 +245,8 @@ export default function App({projectId,navigating,navigationError,onHome,onNew,o
   const [renderDialog,setRenderDialog]=useState<{kind:'bounce';trackIds:string[];clipIds:string[]|null}|{kind:'stems'}|null>(null)
   const modalRef=useRef(modal);modalRef.current=modal
   const transportKeyState=useRef({held:false})
-  const [instanceId]=useState(()=>uid())
-  const [aiEditsAllowed,setAiEditsAllowed]=useState(DEFAULT_AI_EDITS_ALLOWED)
   const aiEditsAllowedRef=useRef(aiEditsAllowed)
+  aiEditsAllowedRef.current=aiEditsAllowed
   const activeControlEdits=useRef(new Set<string>())
   useEffect(()=>{
     const active=activeControlEdits.current
@@ -260,10 +267,9 @@ export default function App({projectId,navigating,navigationError,onHome,onNew,o
     return()=>{document.removeEventListener('pointerdown',remember,true);document.removeEventListener('focusin',remember,true)}
   },[])
   useEffect(()=>{lastShortcutEditor.current=bottomTab==='mixer'?'mixer':bottomTab==='devices'?'devices':bottomTab==='editor'&&pianoCommand.current?'piano':'timeline'},[bottomTab])
-  const bridgeHandler=useRef<DawBridgeHandler>(()=>{throw new Error('프로젝트를 준비 중입니다.')})
-  const [bridgeClient]=useState(()=>new DawBridgeClient((method,params,context)=>bridgeHandler.current(method,params,context)))
+  const bridgeHandler=useRef<DawBridgeHandler>(()=>{throw new DomainError('DAW_NOT_READY','프로젝트를 준비 중입니다.')})
   const bridgeState=useSyncExternalStore(bridgeClient.subscribe,bridgeClient.getSnapshot,bridgeClient.getSnapshot)
-  useEffect(()=>()=>bridgeClient.disconnect(),[bridgeClient])
+  useEffect(()=>registerBridgeHandler((method,params,context)=>bridgeHandler.current(method,params,context)),[registerBridgeHandler])
   const [audioSettings,setAudioSettings]=useState<AudioSettings>(()=>({...engine.getAudioState().settings}))
   const audioSettingsRef=useRef(audioSettings);audioSettingsRef.current=audioSettings
   const [audioApplying,setAudioApplying]=useState(false)
@@ -443,6 +449,20 @@ export default function App({projectId,navigating,navigationError,onHome,onNew,o
     session:commandSession,
     getSelection:()=>({focusedTrackId,trackIds:[...selectedTrackIds],clipIds:[...selectedClipIds]}),
     getTransport:()=>engine.getSnapshot(),
+    controlTransport:async action=>{
+      if(recordRef.current||recordPreparingRef.current)throw new DomainError('DAW_BUSY','녹음 중에는 재생을 바꿀 수 없습니다.')
+      if(action.action==='play'){if(!engine.getSnapshot().playing)await engine.play()}
+      else if(action.action==='stop')engine.stop()
+      else if(action.action==='goToStart')engine.seek(0)
+      else if(action.action==='seek')engine.seek(action.beat)
+      return engine.getSnapshot()
+    },
+    renderMix:async({bitDepth,fileName})=>{
+      if(recordRef.current||recordPreparingRef.current)throw new DomainError('DAW_BUSY','녹음 중에는 믹스를 내보낼 수 없습니다.')
+      if(!engine.exportWavFile)throw new DomainError('UNSUPPORTED_COMMAND','믹스 파일 내보내기는 데스크톱 앱의 오디오 엔진에서만 파일 경로를 반환합니다.')
+      const present=commandSession.getSnapshot().history.present
+      return engine.exportWavFile(present,fileName??present.name,bitDepth)
+    },
     getRuntime:()=>{
       const active=document.activeElement
       const textEditing=active instanceof HTMLElement&&!active.closest('.mcp-connection')&&active.matches('input:not([type="checkbox"]):not([type="range"]):not([type="button"]):not([type="submit"]):not([type="file"]),textarea,select,[contenteditable="true"]')
@@ -798,12 +818,12 @@ export default function App({projectId,navigating,navigationError,onHome,onNew,o
     let previous:string|null=null
     return engine.subscribeAudioState(()=>{const state=engine.getAudioState();if(state.error&&state.error!==previous)notify(`오디오 장치를 확인해주세요: ${state.error}`);previous=state.error})
   },[notify])
-  // Overloads are cumulative host counters; alert on a rise while audio is actually running, at most every 30 s.
+  // Overloads also count a callback that merely used 90% of its buffer. Toast on a real xrun or a burst, at most every 30 s.
   useEffect(()=>{
-    let previous=engine.getAudioState().nativeDevice?.overloads,last=-Infinity
+    let previous=engine.getAudioState().nativeDevice,last=-Infinity
     return engine.subscribeAudioState(()=>{
-      const next=engine.getAudioState().nativeDevice?.overloads,now=performance.now()
-      if(shouldAlertOverload(previous,next,engine.getSnapshot().playing||!!recordRef.current,now,last)){last=now;notify('오디오 처리가 밀렸습니다 — 버퍼를 늘리거나 트랙을 줄여 보세요',[{label:'설정 열기',run:()=>openAudioSettings('devices')}])}
+      const next=engine.getAudioState().nativeDevice,now=performance.now()
+      if(shouldAlertOverload(previous?.overloads,next?.overloads,engine.getSnapshot().playing||!!recordRef.current,now,last,30_000,{previousUnderruns:previous?.underruns,underruns:next?.underruns})){last=now;notify('오디오 처리가 밀렸습니다 — 버퍼를 늘리거나 트랙을 줄여 보세요',[{label:'설정 열기',run:()=>openAudioSettings('devices')}])}
       previous=next
     })
   },[notify])
@@ -1582,7 +1602,7 @@ export default function App({projectId,navigating,navigationError,onHome,onNew,o
       if(current()){recordPreparingRef.current=false;setRecordPreparing(false)}
     }
   }
-  function newProject(chooseTemplate=false){setModal(null);if(chooseTemplate)onHome();else onNew()}
+  function newProject(){setModal(null);onNew()}
 
   useEffect(()=>bindTransportShortcuts(window,e=>{
     const input=e.target instanceof HTMLInputElement?e.target:null
@@ -1794,7 +1814,7 @@ export default function App({projectId,navigating,navigationError,onHome,onNew,o
 
     <input ref={mediaInput} type="file" accept={MEDIA_FILE_ACCEPT} aria-label="오디오·MIDI 파일" multiple hidden onChange={e=>{if(e.target.files?.length)void addMediaFiles(e.target.files,importTarget.current.trackId,importTarget.current.beat??0,importTarget.current.sustainToLength===true)}}/>
     {headerMenu&&<ContextMenu x={headerMenu.x} y={headerMenu.y} items={headerMenu.items} label={`${headerMenu.label} 메뉴`} trigger={headerMenu.trigger} onClose={()=>setHeaderMenu(null)}/>}
-    <Suspense fallback={null}>{modal==='mcp'&&<McpConnectionDialog client={bridgeClient} instanceId={instanceId} projectName={project.name} editsAllowed={aiEditsAllowed} onEditsAllowed={value=>{aiEditsAllowedRef.current=value;setAiEditsAllowed(value)}} onClose={()=>setModal(null)}/> }
+    <Suspense fallback={null}>{modal==='mcp'&&<McpConnectionDialog client={bridgeClient} instanceId={instanceId} projectName={project.name} editsAllowed={aiEditsAllowed} onEditsAllowed={onAiEditsAllowed} onRemember={onRememberPairing} onForget={onForgetPairing} onClose={()=>setModal(null)}/> }
     {modal==='settings'&&<AudioSettingsDialog initialTab={settingsTab} engine={engine} midi={midi.service} settings={audioSettings} project={project} blockedReason={recording||recordPreparing?'녹음·녹음 준비가 끝난 뒤 적용할 수 있습니다.':busy?busy:null} onApply={applyAudioSettings} onClose={()=>{if(!audioApplyingRef.current)setModal(null)}}/>}</Suspense>
     {palette&&<ColorPalette x={palette.x} y={palette.y} value={project.tracks.find(t=>t.id===palette.ids[0])?.color??''} onPick={hex=>changeTracks(palette.ids.map(id=>({id,patch:{color:hex}})),`${palette.ids.join()}:color`)} onClose={()=>setPalette(null)}/>}
     {headerConfig&&<HeaderConfigPopover x={headerConfig.x} y={headerConfig.y} config={trackHeader.headerConfig} onChange={headerConfig=>setTrackHeader(h=>({...h,headerConfig}))} onClose={()=>setHeaderConfig(null)}/>}
@@ -1807,7 +1827,7 @@ export default function App({projectId,navigating,navigationError,onHome,onNew,o
     {renderDialog?.kind==='stems'&&!modal&&<StemExportDialog project={project} desktop={desktop} playheadBeat={engine.getSnapshot().beat} onExport={options=>void exportStems(options)} onClose={()=>setRenderDialog(null)}/>}
     {modal==='newTracks'&&<NewTracksDialog focusedKind={focusedTrack?.kind} focusedInstrument={focusedTrack?.kind==='instrument'?focusedTrack.instrument:undefined} onCreate={createTracks} onClose={()=>setModal(null)}/>}
     {modal&&modal!=='newTracks'&&modal!=='settings'&&modal!=='mcp'&&<div className="modal-backdrop" onMouseDown={e=>{if(e.target===e.currentTarget)setModal(null)}}><section className={`modal ${modal==='help'?'modal-help':''}`} role="dialog" aria-modal="true" aria-labelledby="modal-title"><button className="modal-close icon-button" onClick={()=>setModal(null)} aria-label="창 닫기"><Icon name="close"/></button>
-      {modal==='new'?<><span className="modal-symbol"><Icon name="plus" size={27}/></span><h2 id="modal-title">다음 아이디어를 시작할까요?</h2><p>현재 작업을 저장한 뒤 새 프로젝트를 만듭니다. 기존 작업은 프로젝트 목록에서 다시 열 수 있습니다.</p><button className="modal-save" onClick={()=>void saveBundle()}><Icon name="save" size={16}/> {desktop?'현재 프로젝트 파일로 저장':'현재 프로젝트 내려받기'}</button><div className="modal-buttons"><button onClick={()=>newProject(true)}>샘플 프로젝트 고르기</button><button className="primary" onClick={()=>newProject()}>빈 프로젝트 만들기</button></div></>:modal==='export'?<><span className="modal-symbol"><Icon name="download" size={26}/></span><h2 id="modal-title">음악을 밖으로</h2><p>모든 트랙과 현재 믹서 설정을 하나의 스테레오 파일로 만듭니다.</p><div className="export-summary"><span>파일 이름<b>{project.name||'Untitled'}.wav</b></span><span>범위<b>{+(project.lengthBeats/project.beatsPerBar).toFixed(2)} 마디 · {(project.lengthBeats*60/project.bpm).toFixed(1)}초</b></span><span>프로젝트<b>{project.tracks.length} tracks · {project.bpm} BPM</b></span><span>형식<b>Stereo PCM 16-bit WAV · {project.sampleRate/1000} kHz</b></span></div><button className="primary modal-wide" onClick={()=>void exportWav()}><Icon name="download" size={16}/> WAV 내보내기</button><button className="text-link" onClick={()=>{setModal(null);void saveBundle()}}>편집 가능한 프로젝트(.garak)로 보관하기</button></>:modal==='help'?<><span className="modal-symbol"><Icon name="keyboard" size={27}/></span><h2 id="modal-title">손끝에서 이어지는 작업</h2><div className="shortcut-groups" data-selectable-text="" tabIndex={0}>{SCOPE_GROUPS.map(([key,title])=>{const rows=SHORTCUT_TABLE.filter(r=>r.scopes.join(',')===key&&!ZOOM_COMMANDS.includes(r.command));return rows.length?<section key={key} className="shortcut-list"><h3>{title}</h3>{rows.map(r=><div key={r.command}><span>{r.label}</span><kbd>{(shortcutPlatform()==='mac'?r.mac:r.win)||'—'}</kbd></div>)}</section>:null})}<section className="shortcut-list"><h3>확대/축소 · 키 포커스가 있는 영역에 적용</h3>{SHORTCUT_TABLE.filter(r=>ZOOM_COMMANDS.includes(r.command)).map(r=><div key={r.command}><span>{r.label}</span><kbd>{shortcutPlatform()==='mac'?r.mac:r.win}</kbd></div>)}<div><span>가로 확대/축소 (포인터 기준)</span><kbd>{shortcutPlatform()==='mac'?'⌘':'Ctrl+'}휠 · 핀치</kbd></div><div><span>세로 확대/축소 (포인터 기준)</span><kbd>{shortcutPlatform()==='mac'?'⇧⌘':'Ctrl+Shift+'}휠 / {shortcutPlatform()==='mac'?'⌥':'Alt+'}휠</kbd></div></section>{(()=>{const mac=shortcutPlatform()==='mac',m=mac?'⌘':'Ctrl+',alt=mac?'⌥':'Alt+',sh=mac?'⇧':'Shift+';const rows:[string,string][]=[['빈칸 더블 클릭: 음표 추가 · 음표 더블 클릭: 삭제','더블 클릭'],['빈칸 클릭: 선택 해제 · 정지 중이면 재생 위치 이동','클릭'],['그리기 모드: 누르고 끌어 길이 · 음표 클릭 삭제','B'],['한 번만 그리기 (선택 모드에서)',`${mac?'⌘':'Ctrl'}+빈칸 누르기`],['룰러 클릭·드래그: 재생 위치 이동·스크럽 (Shift: 격자 무시)','룰러'],['왼쪽 건반: 누르면 소리 · 끌면 연속 재생 · 그 음 선택','건반'],['클립 처음 (한 번 더 누르면 프로젝트 처음)','Home'],['선택 없이: 재생 위치 한 칸 / 세로 스크롤','←→ / ↑↓'],['선택 없이: 가로 / 세로 확대·축소',`${sh}←→ / ${sh}↑↓`],['음표 사이 선택 확장',`${alt}${sh}방향키`],['선택 음표 복제 (박 간격)',`${m}D`],['시작 위치와 길이 퀀타이즈',`${sh}Q`],['연속 붙여넣기: 붙인 끝으로 재생 위치 이동',`${m}V`]];return <section className="shortcut-list"><h3>피아노롤 마우스·추가 키</h3>{rows.map(([label,key])=><div key={label}><span>{label}</span><kbd>{key}</kbd></div>)}</section>})()}</div><p className="modal-note">클릭은 선택, Shift/{shortcutPlatform()==='mac'?'⌘':'Ctrl'}+클릭은 선택 추가, 빈 곳 드래그는 범위 선택입니다. 드래그 중 {shortcutPlatform()==='mac'?'⌥':'Alt'} = 복사, Ctrl = 세밀하게, Ctrl+Shift = 스냅 무시, Shift = 축 고정. 클립을 더블 클릭하면 편집기가 열립니다.</p></>:<><Brand size="large"/><h2 id="modal-title">음악을 위한 나만의 공간.</h2><p>{desktop?'네이티브 오디오 엔진으로 재생·녹음하는 데스크톱 DAW입니다. 프로젝트와 음원은 이 컴퓨터에 저장합니다.':'React와 Web Audio로 만드는 오픈소스 DAW입니다. 프로젝트와 음원은 브라우저에 로컬로 저장합니다.'}</p><div className="about-roadmap">{desktop?<><span><b>Windows</b> ASIO · WASAPI</span><span><b>Apple Silicon</b> Core Audio · VST3</span></>:<span><b>웹 데모</b> Web Audio 재생 · 로컬 프로젝트</span>}</div><div className="about-meta" data-selectable-text="" tabIndex={0}>React 19.3.1 · TypeScript · 코드 GPL-3.0-only</div>
+      {modal==='new'?<><span className="modal-symbol"><Icon name="plus" size={27}/></span><h2 id="modal-title">다음 아이디어를 시작할까요?</h2><p>현재 작업을 저장한 뒤 새 프로젝트를 만듭니다. 기존 작업은 프로젝트 목록에서 다시 열 수 있습니다.</p><button className="modal-save" onClick={()=>void saveBundle()}><Icon name="save" size={16}/> {desktop?'현재 프로젝트 파일로 저장':'현재 프로젝트 내려받기'}</button><div className="modal-buttons"><button className="primary" onClick={()=>newProject()}>빈 프로젝트 만들기</button></div></>:modal==='export'?<><span className="modal-symbol"><Icon name="download" size={26}/></span><h2 id="modal-title">음악을 밖으로</h2><p>모든 트랙과 현재 믹서 설정을 하나의 스테레오 파일로 만듭니다.</p><div className="export-summary"><span>파일 이름<b>{project.name||'Untitled'}.wav</b></span><span>범위<b>{+(project.lengthBeats/project.beatsPerBar).toFixed(2)} 마디 · {(project.lengthBeats*60/project.bpm).toFixed(1)}초</b></span><span>프로젝트<b>{project.tracks.length} tracks · {project.bpm} BPM</b></span><span>형식<b>Stereo PCM 16-bit WAV · {project.sampleRate/1000} kHz</b></span></div><button className="primary modal-wide" onClick={()=>void exportWav()}><Icon name="download" size={16}/> WAV 내보내기</button><button className="text-link" onClick={()=>{setModal(null);void saveBundle()}}>편집 가능한 프로젝트(.garak)로 보관하기</button></>:modal==='help'?<><span className="modal-symbol"><Icon name="keyboard" size={27}/></span><h2 id="modal-title">손끝에서 이어지는 작업</h2><div className="shortcut-groups" data-selectable-text="" tabIndex={0}>{SCOPE_GROUPS.map(([key,title])=>{const rows=SHORTCUT_TABLE.filter(r=>r.scopes.join(',')===key&&!ZOOM_COMMANDS.includes(r.command));return rows.length?<section key={key} className="shortcut-list"><h3>{title}</h3>{rows.map(r=><div key={r.command}><span>{r.label}</span><kbd>{(shortcutPlatform()==='mac'?r.mac:r.win)||'—'}</kbd></div>)}</section>:null})}<section className="shortcut-list"><h3>확대/축소 · 키 포커스가 있는 영역에 적용</h3>{SHORTCUT_TABLE.filter(r=>ZOOM_COMMANDS.includes(r.command)).map(r=><div key={r.command}><span>{r.label}</span><kbd>{shortcutPlatform()==='mac'?r.mac:r.win}</kbd></div>)}<div><span>가로 확대/축소 (포인터 기준)</span><kbd>{shortcutPlatform()==='mac'?'⌘':'Ctrl+'}휠 · 핀치</kbd></div><div><span>세로 확대/축소 (포인터 기준)</span><kbd>{shortcutPlatform()==='mac'?'⇧⌘':'Ctrl+Shift+'}휠 / {shortcutPlatform()==='mac'?'⌥':'Alt+'}휠</kbd></div></section>{(()=>{const mac=shortcutPlatform()==='mac',m=mac?'⌘':'Ctrl+',alt=mac?'⌥':'Alt+',sh=mac?'⇧':'Shift+';const rows:[string,string][]=[['빈칸 더블 클릭: 음표 추가 · 음표 더블 클릭: 삭제','더블 클릭'],['빈칸 클릭: 선택 해제 · 정지 중이면 재생 위치 이동','클릭'],['그리기 모드: 누르고 끌어 길이 · 음표 클릭 삭제','B'],['한 번만 그리기 (선택 모드에서)',`${mac?'⌘':'Ctrl'}+빈칸 누르기`],['룰러 클릭·드래그: 재생 위치 이동·스크럽 (Shift: 격자 무시)','룰러'],['왼쪽 건반: 누르면 소리 · 끌면 연속 재생 · 그 음 선택','건반'],['클립 처음 (한 번 더 누르면 프로젝트 처음)','Home'],['선택 없이: 재생 위치 한 칸 / 세로 스크롤','←→ / ↑↓'],['선택 없이: 가로 / 세로 확대·축소',`${sh}←→ / ${sh}↑↓`],['음표 사이 선택 확장',`${alt}${sh}방향키`],['선택 음표 복제 (박 간격)',`${m}D`],['시작 위치와 길이 퀀타이즈',`${sh}Q`],['연속 붙여넣기: 붙인 끝으로 재생 위치 이동',`${m}V`]];return <section className="shortcut-list"><h3>피아노롤 마우스·추가 키</h3>{rows.map(([label,key])=><div key={label}><span>{label}</span><kbd>{key}</kbd></div>)}</section>})()}</div><p className="modal-note">클릭은 선택, Shift/{shortcutPlatform()==='mac'?'⌘':'Ctrl'}+클릭은 선택 추가, 빈 곳 드래그는 범위 선택입니다. 드래그 중 {shortcutPlatform()==='mac'?'⌥':'Alt'} = 복사, Ctrl = 세밀하게, Ctrl+Shift = 스냅 무시, Shift = 축 고정. 클립을 더블 클릭하면 편집기가 열립니다.</p></>:<><Brand size="large"/><h2 id="modal-title">음악을 위한 나만의 공간.</h2><p>{desktop?'네이티브 오디오 엔진으로 재생·녹음하는 데스크톱 DAW입니다. 프로젝트와 음원은 이 컴퓨터에 저장합니다.':'React와 Web Audio로 만드는 오픈소스 DAW입니다. 프로젝트와 음원은 브라우저에 로컬로 저장합니다.'}</p><div className="about-roadmap">{desktop?<><span><b>Windows</b> ASIO · WASAPI</span><span><b>Apple Silicon</b> Core Audio · VST3</span></>:<span><b>웹 데모</b> Web Audio 재생 · 로컬 프로젝트</span>}</div><div className="about-meta" data-selectable-text="" tabIndex={0}>React 19.3.1 · TypeScript · 코드 GPL-3.0-only</div>
         <nav className="about-licenses" aria-label="라이선스 및 소스 코드" data-selectable-text="">
           <p>Copyright © 2026 가락이음 contributors</p>
           <p>이 프로그램은 GNU GPL v3의 조건에 따라 수정·재배포할 수 있습니다. 관련 법률이 허용하는 범위에서 보증 없이 제공됩니다.</p>

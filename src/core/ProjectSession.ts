@@ -3,7 +3,9 @@ import { pruneProjectAutomation } from './automation'
 import { sigimsaeVariant } from './sigimsaeVariants'
 import { deviceFromVariant } from './sigimsaeDevices'
 import { instrumentDef, isInstrumentId } from './instruments'
-import { copyTrackInput, createDevice, createTrack, fitProjectLength, validateProject } from './project'
+import { copyTrackInput, createDevice, createTrack, fitProjectLength, validateProject, withInstrument } from './project'
+import { setTempoAt } from './tempoMap'
+import { setProjectTimeSignature } from './meter'
 import { detachDeletedSends } from './sends'
 import { FROZEN_EDIT_MESSAGE, frozenEditViolation } from './freeze'
 import type { Clip, Device, EffectType, MidiClip, Project, Track } from './types'
@@ -367,13 +369,39 @@ function planCommands(project: Project, request: CommandRequest): PlannedCommand
           }
           break
         }
+        case 'track.setInstrument': {
+          const track = knownTrack(next, command.trackId)
+          if (track.kind !== 'instrument') throw new DomainError('TYPE_MISMATCH', '악기 트랙이 필요합니다.', { trackId: track.id })
+          if (!isInstrumentId(command.instrument)) throw new DomainError('UNKNOWN_INSTRUMENT', '등록되지 않은 악기입니다.', { instrument: command.instrument })
+          result.targetId = track.id; result.trackId = track.id
+          result.before = { instrument: track.instrument }
+          result.after = { instrument: command.instrument }
+          if (track.instrument !== command.instrument) replaceTrack(withInstrument(track, command.instrument))
+          break
+        }
+        case 'project.setTempo': {
+          const beat = command.beat ?? 0
+          const edited = setTempoAt(next, beat, command.bpm)
+          result.before = { bpm: next.bpm, beat }
+          result.after = { bpm: edited.bpm, beat }
+          if (edited.bpm !== next.bpm || JSON.stringify(edited.tempoMap ?? null) !== JSON.stringify(next.tempoMap ?? null)) next = edited
+          break
+        }
+        case 'project.setTimeSignature': {
+          const edited = setProjectTimeSignature(next, command.numerator, command.denominator)
+          result.before = { ...next.timeSignature, beatsPerBar: next.beatsPerBar }
+          result.after = { ...edited.timeSignature, beatsPerBar: edited.beatsPerBar }
+          if (edited !== next) next = edited
+          break
+        }
         case 'instrument.setParam': {
           const track = knownTrack(next, command.trackId)
           if (track.kind !== 'instrument') throw new DomainError('TYPE_MISMATCH', '악기 트랙이 필요합니다.', { trackId: track.id })
           const def = instrumentDef(track.instrument).params.find(param => param.id === command.paramId)
           if (!def) throw new DomainError('UNKNOWN_PARAMETER', '이 악기에 없는 파라미터입니다.', { instrument: track.instrument, paramId: command.paramId })
           if (command.value < def.min || command.value > def.max || (def.options && !def.options.some(option => option.value === command.value))) {
-            throw new DomainError('INVALID_ARGUMENT', '악기 파라미터가 허용 범위를 벗어납니다.', { paramId: command.paramId, min: def.min, max: def.max, unit: def.unit })
+            const allowed = def.options?.length ? `허용 값: ${def.options.map(option => option.value).join(', ')}` : `허용 범위: ${def.min}–${def.max}${def.unit ? ` ${def.unit}` : ''}`
+            throw new DomainError('INVALID_ARGUMENT', `악기 파라미터 "${def.label || command.paramId}" 값이 범위를 벗어납니다. ${allowed}.`, { paramId: command.paramId, value: command.value, min: def.min, max: def.max, unit: def.unit, ...(def.options ? { allowedValues: def.options.map(option => option.value) } : {}) })
           }
           const before = track.instrumentParams[command.paramId] ?? def.default
           result.trackId = track.id

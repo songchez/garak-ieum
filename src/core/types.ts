@@ -458,6 +458,8 @@ export interface AudioEngine {
   previewNote(instrument: InstrumentId, pitch: number, velocity?: number, trackId?: string): Promise<void>
   decodeAsset(blob: Blob, name: string, id?: string): Promise<AudioAsset>
   exportWav(project?: Project): Promise<Blob>
+  /** Desktop mix export that leaves a WAV on disk and returns its path. */
+  exportWavFile?(project: Project, fileName: string, bitDepth?: RenderBitDepth): Promise<{ path: string; sampleRate: number; frames: number; bitDepth: RenderBitDepth }>
   /** Offline render with options (bounce, freeze, stems; docs/BOUNCE_FREEZE_STEMS.md). Same graph as exportWav. */
   renderAudio?(project: Project, options: RenderOptions): Promise<RenderedAudio>
   /** The render tail exportWav would add to this project, in seconds (stems share it). */

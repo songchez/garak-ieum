@@ -1,10 +1,13 @@
 import { lazy, Suspense, useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { DawBridgeClient, type DawBridgeHandler } from './automation/bridgeClient'
+import { forgetMcpPairing, loadMcpPreferences, saveMcpPreferences } from './automation/mcpPreferences'
+import { DomainError } from './core/commands'
+import { uid } from './core/project'
 import type { SaveFailedChoice } from './App'
 import { BRAND } from './brand'
 import { ProjectLauncher } from './components/ProjectLauncher'
-import { createLocalProject, importAsNewLocalProject } from './core/projectLibrary'
+import { createLocalProject, deleteLocalProject, duplicateLocalProject, importAsNewLocalProject, renameLocalProject } from './core/projectLibrary'
 import { browserNavigationHost, ProjectNavigation, type ProjectRoute } from './core/projectNavigation'
-import { PROJECT_TEMPLATES } from './core/projectTemplates'
 import { listProjects, type ProjectSummary } from './core/storage'
 import { bindDesktopProjectEvents, chooseProjectFile, type DesktopProjectHandlers } from './platform/desktop'
 import './ProjectShell.css'
@@ -12,13 +15,20 @@ import './ProjectShell.css'
 // The project editor (and its audio engine) loads when a project opens: the launcher's first paint needs neither.
 const App = lazy(() => import('./App'))
 
+const bridgeUnavailable: DawBridgeHandler = () => { throw new DomainError('DAW_NOT_READY', '프로젝트를 연 뒤 다시 요청해주세요.') }
+
 /** Routes identify locally saved projects; creating/importing persists before navigation. */
 export default function ProjectShell() {
   const leaveGuard = useRef<(() => Promise<boolean>) | null>(null)
   const projectSave = useRef<(() => Promise<void>) | null>(null)
   const desktopHandlers = useRef<DesktopProjectHandlers | null>(null)
   const opening = useRef(false), closing = useRef(false)
+  const bridgeHandler = useRef<DawBridgeHandler>(bridgeUnavailable)
+  const [bridgeClient] = useState(() => new DawBridgeClient((method, params, context) => bridgeHandler.current(method, params, context)))
+  const [instanceId] = useState(() => uid())
+  const [aiEditsAllowed, setAiEditsAllowed] = useState(() => loadMcpPreferences().editsAllowed)
   const [openingFile, setOpeningFile] = useState(false)
+  const [libraryBusy, setLibraryBusy] = useState(false)
   const [closingApp, setClosingApp] = useState(false)
   const [navigation] = useState(() => new ProjectNavigation(browserNavigationHost(), () => leaveGuard.current?.() ?? Promise.resolve(true)))
   const { route, pending } = useSyncExternalStore(navigation.subscribe, navigation.getSnapshot, navigation.getSnapshot)
@@ -41,9 +51,38 @@ export default function ProjectShell() {
   const firstChoice = useRef<HTMLButtonElement>(null)
   useEffect(() => { if (savePrompt) firstChoice.current?.focus({ preventScroll: true }) }, [savePrompt])
   const launcherVisible = route.kind !== 'project'
-  const blocked = pending || openingFile || closingApp
+  const blocked = pending || openingFile || closingApp || libraryBusy
+  const runLibrary = useCallback(async (action: () => Promise<void>) => {
+    if (navigation.getSnapshot().pending || opening.current || closing.current || libraryBusy) return
+    setLibraryBusy(true)
+    setNavigationError('')
+    try { await action(); setRefresh(value => value + 1) }
+    catch (error) { setNavigationError(error instanceof Error ? error.message : '프로젝트 작업을 완료하지 못했습니다.') }
+    finally { setLibraryBusy(false) }
+  }, [libraryBusy, navigation])
 
   useEffect(() => navigation.start(), [navigation])
+  useEffect(() => {
+    const prefs = loadMcpPreferences()
+    if (prefs.url && prefs.token) {
+      try { bridgeClient.connect({ url: prefs.url, token: prefs.token, instanceId }) }
+      catch { /* The connection dialog reports a rejected address or key. */ }
+    }
+    return () => bridgeClient.disconnect()
+  }, [bridgeClient, instanceId])
+  const registerBridgeHandler = useCallback((handler: DawBridgeHandler) => {
+    bridgeHandler.current = handler
+    return () => { if (bridgeHandler.current === handler) bridgeHandler.current = bridgeUnavailable }
+  }, [])
+  const changeAiEdits = useCallback((allowed: boolean) => {
+    setAiEditsAllowed(allowed)
+    const current = loadMcpPreferences()
+    saveMcpPreferences({ ...current, editsAllowed: allowed })
+  }, [])
+  const rememberPairing = useCallback((pairing: { url: string; token: string }) => {
+    saveMcpPreferences({ ...pairing, editsAllowed: loadMcpPreferences().editsAllowed })
+  }, [])
+  const forgetPairing = useCallback(() => { forgetMcpPairing() }, [])
   const registerNavigationGuard = useCallback((guard: () => Promise<boolean>) => {
     leaveGuard.current = guard
     return () => { if (leaveGuard.current === guard) leaveGuard.current = null }
@@ -174,10 +213,14 @@ export default function ProjectShell() {
   return <div className="project-shell">
     <div className="project-shell-content" inert={blocked || undefined}>
       {route.kind === 'project' ? <Suspense fallback={<div className="project-shell-loading" role="status">프로젝트를 여는 중…</div>}><App key={route.id} projectId={route.id} navigating={blocked} navigationError={navigationError}
-        onHome={() => go({ kind: 'home' })} onNew={() => create()} onOpenProject={() => void openProjectFile()} registerNavigationGuard={registerNavigationGuard} registerProjectSave={registerProjectSave} onSaveFailed={askSaveFailed}/></Suspense>
-        : <ProjectLauncher projects={projects} templates={PROJECT_TEMPLATES} loading={loading} busy={blocked}
+        onHome={() => go({ kind: 'home' })} onNew={() => create()} onOpenProject={() => void openProjectFile()} registerNavigationGuard={registerNavigationGuard} registerProjectSave={registerProjectSave} onSaveFailed={askSaveFailed}
+        bridgeClient={bridgeClient} instanceId={instanceId} aiEditsAllowed={aiEditsAllowed} onAiEditsAllowed={changeAiEdits} registerBridgeHandler={registerBridgeHandler} onRememberPairing={rememberPairing} onForgetPairing={forgetPairing}/></Suspense>
+        : <ProjectLauncher projects={projects} loading={loading} busy={blocked}
           error={navigationError || listError} notice={route.kind === 'not-found' ? '이 주소의 화면을 찾지 못했습니다. 아래에서 프로젝트를 선택해 주세요.' : undefined}
-          onOpen={open} onTemplate={create} onNew={() => create()} onImport={() => void openProjectFile()}
+          onOpen={open} onNew={() => create()} onImport={() => void openProjectFile()}
+          onRename={(id, name) => runLibrary(() => renameLocalProject(id, name).then(() => undefined))}
+          onDuplicate={id => runLibrary(() => duplicateLocalProject(id).then(() => undefined))}
+          onDelete={id => runLibrary(() => deleteLocalProject(id))}
           onRetry={() => { setNavigationError(''); setRefresh(value => value + 1) }}/>
       }
       <input ref={importInput} type="file" accept=".garak,.noct,.json,application/json" hidden onChange={event => {
