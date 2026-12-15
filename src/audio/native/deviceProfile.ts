@@ -149,7 +149,22 @@ export function backgroundAction(state: { enabled: boolean; background: boolean;
   return state.enabled && state.background && !state.busy ? 'suspend' : null
 }
 
-/** One toast per burst: overloads are cumulative and can rise every callback while a project is too heavy. */
-export function shouldAlertOverload(previous: number | undefined, next: number | undefined, active: boolean, now: number, lastAlert: number, interval = 30_000): boolean {
-  return active && typeof next === 'number' && typeof previous === 'number' && next > previous && now - lastAlert >= interval
+/**
+ * One toast per burst. A device xrun (`underruns`) always counts. The overload counter also rises when a
+ * callback used more than 90% of its buffer, which is a hiccup until several land in one status update.
+ */
+export function shouldAlertOverload(
+  previous: number | undefined,
+  next: number | undefined,
+  active: boolean,
+  now: number,
+  lastAlert: number,
+  interval = 30_000,
+  slip?: { previousUnderruns?: number; underruns?: number; minRise?: number },
+): boolean {
+  if (!active || now - lastAlert < interval) return false
+  const underruns = slip?.underruns
+  const previousUnderruns = slip?.previousUnderruns
+  if (typeof underruns === 'number' && typeof previousUnderruns === 'number' && underruns > previousUnderruns) return true
+  return typeof next === 'number' && typeof previous === 'number' && next - previous >= (slip?.minRise ?? 4)
 }
