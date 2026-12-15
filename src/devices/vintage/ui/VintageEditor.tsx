@@ -2,6 +2,10 @@ import { useEffect, useId, useRef, useState } from 'react'
 import type { CSSProperties, KeyboardEvent } from 'react'
 import { createPortal } from 'react-dom'
 import { Icon } from '../../../components/Icon'
+import { instrumentSkin } from '../../skins/catalog'
+import { InstrumentEmblem } from '../../skins/emblems'
+import { skinStyle } from '../../skins/types'
+import '../../skins/skins.css'
 import { EMBER_RB706_ID, HANBAM_106_ID, OKGU_EP_ID, VINTAGE_PARAMS, type VintageInstrumentId } from '../params'
 import type { VintageUserPreset } from '../userPresets'
 import { VintageControls } from './controls'
@@ -29,18 +33,16 @@ export interface VintageEditorProps {
 }
 
 const SUBTITLE: Record<VintageInstrumentId, string> = { [OKGU_EP_ID]: 'TINE ELECTRIC PIANO', [HANBAM_106_ID]: 'POLYPHONIC SYNTHESIZER', [EMBER_RB706_ID]: 'PHASE KEYS' }
-const ACCENT: Record<VintageInstrumentId, string> = { [OKGU_EP_ID]: '#7fb4e6', [HANBAM_106_ID]: '#c48ad9', [EMBER_RB706_ID]: '#e0a06a' }
-const ICON: Record<VintageInstrumentId, string> = { [OKGU_EP_ID]: 'keys', [HANBAM_106_ID]: 'synth', [EMBER_RB706_ID]: 'keys' }
 const FOCUSABLE = 'button:not(:disabled),input:not(:disabled),select:not(:disabled),[tabindex]:not([tabindex="-1"])'
 
 /** The editor content (no portal / focus handling), rendered by VintageEditor and by tests. */
 export function VintageEditorPanel({ instrument, trackName, params, color, onParam, onParams, onClose, unavailableReason, onPreview, userPresets, titleId, announce, onAnnounce }:
   VintageEditorProps & { titleId: string; announce: string; onAnnounce(message: string): void }) {
-  const name = VINTAGE_NAMES[instrument], accent = ACCENT[instrument]
-  return <VintageControls.Provider value={{ defs: VINTAGE_PARAMS[instrument], params, onParam, color: color ?? accent }}>
+  const name = VINTAGE_NAMES[instrument], skin = instrumentSkin(instrument)
+  return <VintageControls.Provider value={{ defs: VINTAGE_PARAMS[instrument], params, onParam, color: color ?? skin.accent }}>
     <header className="vt-header">
       <div className="vt-brand">
-        <span className="vt-brand-mark" aria-hidden="true"><Icon name={ICON[instrument]} size={20}/></span>
+        <span className="vt-brand-mark" aria-hidden="true"><InstrumentEmblem id={skin.emblem}/></span>
         <div><h2 id={titleId}>{name}</h2><span>{SUBTITLE[instrument]}{trackName ? <> <i>·</i> {trackName}</> : null}</span></div>
       </div>
       <PresetBar instrument={instrument} params={params} onParams={onParams} onAnnounce={onAnnounce} userPresets={userPresets}/>
@@ -84,9 +86,11 @@ export function VintageEditor(props: VintageEditorProps) {
     event.stopPropagation()
   }
 
+  const skin = instrumentSkin(props.instrument)
   return createPortal(<div className="vt-overlay" onPointerDown={event => { event.stopPropagation(); if (event.target === event.currentTarget && !document.querySelector('[data-daw-gesture]')) latestClose.current() }}>
     <div ref={dialogRef} className="vt-editor" data-vintage-editor={props.instrument} data-audition-dialog="" role="dialog" aria-modal="true" aria-labelledby={titleId} tabIndex={-1} onKeyDown={keyDown}
-      style={{ '--vt-accent': ACCENT[props.instrument] } as CSSProperties}>
+      data-texture={skin.texture} data-knob={skin.knob} data-family={skin.family}
+      style={{ ...skinStyle(skin), '--vt-accent': skin.accent } as CSSProperties}>
       <VintageEditorPanel {...props} titleId={titleId} announce={announce} onAnnounce={setAnnounce}/>
     </div>
   </div>, document.body)
