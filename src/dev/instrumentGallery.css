@@ -1,0 +1,11 @@
+/* Dev gallery only. The app shell locks body scroll; this page needs to grow. */
+body { overflow: auto !important; height: auto !important; background: #252c28; }
+.gallery { display: flex; flex-wrap: wrap; gap: 22px; align-items: flex-start; padding: 28px; }
+.shot .dc-rack { flex: none; height: auto; min-height: 0; }
+.shot .device-chain { overflow: visible; align-items: flex-start; background: transparent; padding: 0; }
+.shot .dc-wire,
+.shot .dc-add,
+.shot .dc-output,
+.shot .dc-effect { display: none; }
+.editors { display: flex; flex-direction: column; gap: 28px; padding: 0 28px 40px; }
+.editors .vt-editor { width: min(1120px, calc(100vw - 56px)); max-height: none; }

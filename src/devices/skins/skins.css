@@ -1,0 +1,157 @@
+/* Instrument faceplates. Textures are layered gradients; knobs restyle the shared SVG cap. */
+
+.ip-face {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 11px 12px 9px;
+  border-radius: 7px;
+  color: var(--ip-ink);
+  background-color: var(--ip-plate);
+  background-image: var(--ip-texture), linear-gradient(180deg, var(--ip-plate), var(--ip-plate-deep));
+  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--ip-ink) 18%, transparent), inset 0 0 0 1px var(--ip-edge);
+}
+.ip-face[data-rail="on"] { box-shadow: inset 0 1px 0 color-mix(in srgb, var(--ip-ink) 18%, transparent), inset 0 0 0 1px var(--ip-edge), inset 0 -3px 0 var(--ip-led); }
+.ip-face[data-family="gugak"] { outline: 1px solid var(--ip-accent); outline-offset: -5px; }
+.ip-face[data-family="gugak"] .ip-name { font-family: "Iowan Old Style", Palatino, "Noto Serif KR", Batang, serif; letter-spacing: .08em; }
+
+.ip-screws { position: absolute; inset: 0; pointer-events: none; }
+.ip-screws i {
+  position: absolute; width: 7px; height: 7px; border-radius: 50%;
+  background:
+    linear-gradient(135deg, transparent 45%, rgba(0,0,0,.55) 46% 54%, transparent 55%),
+    radial-gradient(circle at 35% 35%, #f8f1dc, var(--ip-screw) 42%, #5a4a30 80%);
+  box-shadow: inset 0 0 0 1px rgba(0,0,0,.45), 0 1px 0 rgba(255,255,255,.2);
+}
+.ip-screws i:nth-child(1) { top: 5px; left: 5px; }
+.ip-screws i:nth-child(2) { top: 5px; right: 5px; }
+.ip-screws i:nth-child(3) { bottom: 5px; left: 5px; }
+.ip-screws i:nth-child(4) { bottom: 5px; right: 5px; }
+
+.ip-crest { display: flex; align-items: center; gap: 8px; min-width: 0; padding: 0 8px; }
+.ip-titles { display: flex; flex-direction: column; min-width: 0; line-height: 1.15; }
+.ip-name { font-size: 13px; font-weight: 650; color: var(--ip-ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ip-model { font-size: 8px; font-weight: 700; letter-spacing: .08em; color: var(--ip-accent); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ip-led {
+  width: 7px; height: 7px; margin-left: auto; flex-shrink: 0; border-radius: 50%;
+  background: radial-gradient(circle at 35% 35%, #fff, var(--ip-led) 46%, #000 82%);
+  box-shadow: 0 0 6px var(--ip-led);
+}
+
+.ip-emblem { width: 64px; height: 40px; display: block; flex-shrink: 0; color: var(--ip-accent); }
+.ip-emblem-plate { fill: color-mix(in srgb, var(--ip-ink) 8%, transparent); stroke: color-mix(in srgb, var(--ip-accent) 70%, var(--ip-ink)); stroke-width: 1; }
+.ip-emblem :is(path, line, circle, ellipse) { fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+.ip-emblem rect:not(.ip-emblem-plate) { fill: none; stroke: currentColor; stroke-width: 1.3; }
+.ip-emblem .ip-dim { opacity: .55; }
+.ip-emblem .ip-soft { fill: currentColor; stroke: none; opacity: .38; }
+.ip-emblem .ip-fill,
+.ip-emblem .ip-dot,
+.ip-emblem rect.ip-dot { fill: currentColor; stroke: none; opacity: 1; }
+.ip-emblem .ip-key { fill: var(--ip-ink); stroke: none; }
+.ip-emblem .ip-key-black { fill: var(--ip-plate-deep); stroke: none; }
+.ip-emblem-text { fill: currentColor; stroke: none; font: 700 13px ui-monospace, Consolas, monospace; }
+
+.ip-face .knob-label { color: var(--ip-muted); }
+.ip-face .knob-readout { color: var(--ip-ink); }
+.ip-face .knob-track { stroke: color-mix(in srgb, var(--ip-ink) 28%, transparent); }
+.ip-face .knob:focus-visible { outline-color: var(--ip-accent); }
+
+[data-knob="chrome"] .knob-cap { fill: #d7e0e6; stroke: #8ea0aa; }
+[data-knob="chrome"] .knob-pointer { stroke: #1c2830; }
+[data-knob="ivory"] .knob-cap { fill: #f4efe4; stroke: #b7aa94; }
+[data-knob="ivory"] .knob-pointer { stroke: #3a3228; }
+[data-knob="bakelite"] .knob-cap { fill: #1a1614; stroke: #6a5848; }
+[data-knob="bakelite"] .knob-pointer { stroke: #f0d7a4; }
+[data-knob="rubber"] .knob-cap { fill: #2c3134; stroke: #15181a; }
+[data-knob="rubber"] .knob-pointer { stroke: #f2efe6; }
+[data-knob="brass"] .knob-cap { fill: #c6a15a; stroke: #7a5e2c; }
+[data-knob="brass"] .knob-pointer { stroke: #2a1c0c; }
+[data-knob="wood"] .knob-cap { fill: #8d5a32; stroke: #4a2e18; }
+[data-knob="wood"] .knob-pointer { stroke: #f6e7c8; }
+[data-knob="pearl"] .knob-cap { fill: #e7f1ee; stroke: #8eaaa4; }
+[data-knob="pearl"] .knob-pointer { stroke: #1c3332; }
+[data-knob="bamboo"] .knob-cap { fill: #d2c078; stroke: #6a6830; }
+[data-knob="bamboo"] .knob-pointer { stroke: #2a3018; }
+
+.ip-face[data-texture="tolex"],
+.vt-editor[data-texture="tolex"] { --ip-texture: repeating-linear-gradient(90deg, transparent 0 2px, rgba(0,0,0,.1) 2px 3px), repeating-linear-gradient(0deg, transparent 0 2px, rgba(255,255,255,.05) 2px 3px); }
+.ip-face[data-texture="wood"],
+.vt-editor[data-texture="wood"] { --ip-texture: repeating-linear-gradient(90deg, transparent 0 7px, rgba(0,0,0,.08) 7px 8px, transparent 8px 15px, rgba(255,255,255,.06) 15px 16px); }
+.ip-face[data-texture="walnut"],
+.vt-editor[data-texture="walnut"] { --ip-texture: repeating-linear-gradient(92deg, transparent 0 5px, rgba(0,0,0,.14) 5px 6px, transparent 6px 11px, rgba(255,220,180,.05) 11px 12px); }
+.ip-face[data-texture="brushed"],
+.vt-editor[data-texture="brushed"] { --ip-texture: repeating-linear-gradient(180deg, rgba(255,255,255,.07) 0 1px, transparent 1px 3px); }
+.ip-face[data-texture="bamboo"],
+.vt-editor[data-texture="bamboo"] { --ip-texture: repeating-linear-gradient(90deg, rgba(0,0,0,.06) 0 1px, transparent 1px 10px), linear-gradient(90deg, transparent 0 28%, rgba(40,30,10,.28) 28% 30%, transparent 30% 68%, rgba(40,30,10,.28) 68% 70%, transparent 70%); }
+.ip-face[data-texture="hanji"],
+.vt-editor[data-texture="hanji"] { --ip-texture: radial-gradient(circle at 18% 30%, rgba(40,20,10,.18) 0 1px, transparent 1.6px), radial-gradient(circle at 72% 64%, rgba(40,20,10,.14) 0 1px, transparent 1.6px), repeating-linear-gradient(18deg, transparent 0 6px, rgba(60,30,16,.06) 6px 7px); }
+.ip-face[data-texture="lacquer"],
+.vt-editor[data-texture="lacquer"] { --ip-texture: radial-gradient(120% 80% at 18% 0%, rgba(255,255,255,.18), transparent 46%); }
+.ip-face[data-texture="velvet"],
+.vt-editor[data-texture="velvet"] { --ip-texture: radial-gradient(90% 70% at 50% 0%, rgba(255,255,255,.1), transparent 55%), repeating-linear-gradient(135deg, transparent 0 3px, rgba(0,0,0,.04) 3px 4px); }
+.ip-face[data-texture="anodized"],
+.vt-editor[data-texture="anodized"] { --ip-texture: linear-gradient(180deg, rgba(255,255,255,.1), transparent 32%, rgba(0,0,0,.2)); }
+.ip-face[data-texture="plastic"],
+.vt-editor[data-texture="plastic"] { --ip-texture: linear-gradient(180deg, rgba(255,255,255,.14), transparent 26%, rgba(0,0,0,.16)); }
+.ip-face[data-texture="cassette"],
+.vt-editor[data-texture="cassette"] { --ip-texture: repeating-linear-gradient(0deg, transparent 0 3px, rgba(0,0,0,.05) 3px 4px), radial-gradient(circle at 30% 40%, rgba(90,60,30,.18) 0 1px, transparent 1.4px); }
+
+/* Charcoal chassis around the coloured plate, with the track colour as a side stripe. */
+.dc-instrument {
+  min-width: 220px;
+  padding: 6px;
+  border: 1px solid #141a17;
+  border-radius: 11px;
+  background: linear-gradient(180deg, #3a433c, #1e2622);
+  box-shadow: inset 3px 0 0 var(--track-color), inset 0 1px 0 rgba(255,255,255,.14), 0 10px 18px rgba(0,0,0,.35);
+}
+.dc-instrument .dc-head {
+  height: 28px; min-height: 28px; padding: 0 2px; background: transparent;
+  border-bottom: 1px solid color-mix(in srgb, var(--ip-ink) 16%, transparent);
+}
+.dc-instrument .dc-head select,
+.dc-instrument .dc-preview {
+  color: var(--ip-ink);
+  background: color-mix(in srgb, var(--ip-plate-deep) 72%, transparent);
+  border-color: color-mix(in srgb, var(--ip-ink) 28%, transparent);
+}
+.dc-instrument .dc-preview:hover:not(:disabled) { color: var(--ip-ink); border-color: var(--ip-accent); }
+.dc-instrument .dc-preview svg { color: var(--ip-accent); }
+.dc-instrument .dc-knobs { padding: 2px 4px 4px; }
+.dc-instrument .dc-wave-entry { min-width: 0; padding: 0 4px 2px; }
+.dc-instrument .dc-wave-entry > span,
+.dc-instrument .dc-wave-entry small { color: var(--ip-muted); }
+.dc-instrument .dc-wave-entry button {
+  color: var(--ip-ink);
+  border-color: color-mix(in srgb, var(--ip-accent) 55%, transparent);
+  background: color-mix(in srgb, var(--ip-accent) 16%, transparent);
+}
+.dc-instrument .dc-wave-entry button:hover { color: var(--ip-ink); background: color-mix(in srgb, var(--ip-accent) 28%, transparent); }
+.dc-instrument .dc-credit { max-width: none; color: var(--ip-muted); }
+
+/* Vintage editors share the same plate, grain and knob caps. */
+.vt-editor[data-texture] {
+  background-color: var(--ip-plate-deep);
+  background-image: var(--ip-texture), linear-gradient(180deg, var(--ip-plate), var(--ip-plate-deep));
+  border-color: var(--ip-edge);
+  border-top-color: var(--ip-accent);
+  --vt-accent: var(--ip-accent);
+}
+.vt-editor[data-texture] .vt-header {
+  background: linear-gradient(100deg, color-mix(in srgb, var(--ip-accent) 16%, var(--ip-plate)), var(--ip-plate-deep) 72%);
+  border-bottom-color: color-mix(in srgb, var(--ip-accent) 32%, transparent);
+}
+.vt-editor[data-texture] .vt-body {
+  background-color: color-mix(in srgb, var(--ip-plate-deep) 78%, #101410);
+  background-image: var(--ip-texture);
+}
+.vt-editor[data-texture] .vt-section {
+  background: color-mix(in srgb, var(--ip-plate) 46%, #141816);
+  border-color: color-mix(in srgb, var(--ip-accent) 32%, transparent);
+}
+.vt-editor[data-texture] .vt-footer { background: color-mix(in srgb, var(--ip-plate) 70%, #101410); }
+.vt-editor[data-texture] .vt-brand-mark {
+  width: 56px; height: 36px; padding: 0; background: transparent; border: 0;
+}
+.vt-editor[data-texture] .vt-brand-mark .ip-emblem { width: 56px; height: 35px; }
